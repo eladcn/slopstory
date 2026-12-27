@@ -1,0 +1,178 @@
+# SlopStory style guide — the design system (`design/system/`)
+
+Step 1's first deliverable, per the Lead's brief: palette, tile and sprite size, HUD look.
+`tokens.css` is the machine-readable form of everything here and is the product's only UI
+stylesheet; `components.html` draws every core component in every state. Screens elsewhere
+under `design/` link `tokens.css` and name tokens — they never invent values.
+
+**User and goal (one line):** a desktop browser player who opens the game twice wants to read
+where they are, whether they are connected, and who else is in the map, without ever taking
+their eyes off the characters to work out what the interface is saying.
+`Assumption:` the team itself is the Step-1 player (PRD #1, "Who has it"); no external playtest
+has been run, so nothing here is research — it is genre convention plus measured contrast.
+
+## 1. The grid: tile and sprite size
+
+The world is authored at 16 source pixels per tile and shown at **2x** — one source pixel is
+exactly 2 CSS pixels. Every UI size is a whole number of source pixels, so no element lands on
+a half pixel and pixel art stays crisp when it replaces the placeholders. (Up-scaling with
+nearest filtering at an integer factor is the standard recipe; see MDN, "Crisp pixel art look
+with image-rendering".)
+
+| Token | Value | Meaning |
+| --- | --- | --- |
+| `--pixel` | 2px | 1 source pixel on screen |
+| `--tile` | 32px | 1 map tile (16 source px × 2) |
+| `--stage-w` × `--stage-h` | 1280 × 704px | the viewport: **40 × 22 tiles** exactly |
+| `--avatar-w` × `--avatar-h` | 24 × 48px | placeholder avatar and future hero sprite (12 × 24 src) — 0.75 × 1.5 tiles |
+| `--avatar-outline` | 2px | ink outline around any avatar |
+| `--platform-h` | 12px | one-way platform visual (8px grass lip + 4px loam) |
+| `--ladder-w` | 32px | one tile wide; 4px rails, 4px rungs on an 8px gap |
+| `--icon-sm/md/lg` | 16 / 24 / 32px | 8 / 12 / 16 src px |
+
+`--stage-h` is 704, not 720, because 704 = 22 tiles and 720 would leave half a tile of world
+cut off. The stage is a fixed box, letterboxed on `--page-bg` and never stretched to a
+fractional size — a fractional scale blurs pixel art (integer-scale rationale: Nerulio,
+"Game UI Scale Preview"). Widths below 1280 crop the letterbox rather than scale the stage;
+phones are out of scope (team brief).
+
+`Assumption / decision (reversible):` `--tile` = 32 CSS px is the map contract. `packages/shared`
+must agree on tile size before `MAIN_WORLD` is authored; changing it later is one constant.
+
+## 2. Palette
+
+One dark plum-ink chrome family, one bright day world family, and five state colours. The
+chrome is always seated on an ink scrim or panel, never on the world directly — a flat UI fill
+on the sky measures under 3:1 and disappears.
+
+**World (day = "Fernhollow Glade", our own original map name):** `--world-sky` #5FB6E8,
+`--world-sky-high` #8FD0F0, `--world-cloud` #DCF1FB, `--world-hill-far` #6FA98C,
+`--world-hill-near` #4E8F72, `--world-grass` #57B94B, `--world-grass-light` #8FE36B,
+`--world-grass-dark` #2F7A2C, `--world-loam` #6B4A2F, `--world-loam-light` #8A6440,
+`--world-loam-dark` #4A3220, `--world-stone` #7A7A92, `--world-stone-dark` #55556B,
+`--world-ladder-rail` #A9743F, `--world-ladder-rung` #C79355.
+
+**Chrome:** `--page-bg` #12101E (letterbox), `--surface-panel` #2A2140,
+`--surface-raised` #3A2E57, `--surface-sunken` #171029, `--surface-scrim` rgba(23,16,41,.82),
+`--surface-chip` #FFF7E8, `--border-ink` #171029.
+
+**Text:** `--text-primary` #FFF7E8, `--text-secondary` #C3B8E0, `--text-muted` #9C90C4,
+`--text-on-accent` #171029, `--text-on-chip` #241C38.
+
+**State / accent:** `--accent-gold` #F2C14E (level, our own currency, the important number),
+`--accent-gold-deep` #C9962F, `--state-success` #7BE08A, `--state-warning` #FFC94D,
+`--state-danger` #FF6B5A, `--state-danger-fill` #C33A26, `--state-focus` #8FE8FF,
+`--meter-track` #171029, `--meter-hp` #E4573D, `--meter-mp` #4FA3E8, `--meter-xp` #F2C14E,
+`--skeleton` #3A2E57, `--skeleton-hi` #4B3D70.
+
+**Player identity:** `--avatar-local` #FFE07A (you, gold), `--avatar-remote` #B7A6FF (anyone
+else, lilac). The rule is that the same colour identifies a player everywhere — avatar fill,
+nameplate text, roster swatch — so a second player is legible as *who* before it is legible as
+*what* (per-player colour linking in shared-screen side-scrollers: Korean game-UI conventions
+roundup, promptdict/게임 UI 문법).
+
+**Measured contrast (WCAG AA needs 4.5:1 text, 3:1 for meaningful graphics — SC 1.4.11):**
+
+| Pair | Ratio |
+| --- | --- |
+| `--text-primary` on `--surface-panel` | 14.2:1 |
+| `--text-secondary` on `--surface-panel` | 8.1:1 |
+| `--text-muted` on `--surface-panel` / on `--surface-sunken` | 5.2:1 / 6.0:1 |
+| `--accent-gold` on `--surface-panel` | 9.0:1 |
+| `--state-success` / `--state-warning` / `--state-danger` on panel | 9.3 / 9.9 / 5.4:1 |
+| `--text-primary` on `--surface-scrim` (over sky) | 16.5:1 |
+| `--text-primary` on `--state-danger-fill` | 5.0:1 |
+| `--state-focus` on `--surface-panel` | 10.9:1 |
+| `--border-ink` outline vs sky / vs grass | 8.2:1 / 7.4:1 |
+| bare `--avatar-local` fill vs grass (no outline) | 1.9:1 — why the outline is mandatory |
+| bare `--avatar-remote` fill vs sky (no outline) | 1.1:1 |
+
+## 3. Typography
+
+One family, one weight set, no italics: `--font-hud` = `ui-monospace, "DejaVu Sans Mono",
+"Liberation Mono", Menlo, monospace`. Scale `--text-2xs` 10 / `--text-xs` 12 / `--text-sm` 14 /
+`--text-base` 16 / `--text-md` 20 / `--text-lg` 24 / `--text-xl` 32, leading 1.2 tight / 1.4.
+Labels are uppercase at `--text-xs` or smaller with `--tracking-label` 1px; sentences (chat,
+dialogue, tooltips) are sentence case at `--text-sm` or above. `-webkit-font-smoothing: none`
+keeps glyph edges hard.
+
+`Decision (reversible) / Assumption:` a monospace stack ships now because it is present on
+every platform and needs no licence. When real pixel art arrives, swap in one CC0/OFL pixel
+font from Google Fonts (candidates: Silkscreen, VT323, Press Start 2P — all OFL) and list it in
+`CREDITS.md` per the team brief; only `--font-hud` changes. Do not trace or borrow MapleStory's
+UI lettering.
+
+## 4. Shape, elevation, iconography
+
+`--radius` 0 everywhere — pixel UI has no corners to round. Depth is a hard ink offset, never a
+blur: `--elevation-raised` 0 4px 0 ink (a thing you can press), `--elevation-panel` a 2px ink
+ring plus a 4px drop (a HUD element), `--elevation-float` 2px ring + 8px `--border-sunken`
+(a dialog), `--elevation-inset` 2px inner ink (a track, a well). `--bevel` is a single 2px
+inner light line at 14% cream — the only light in the system, and it always comes from above.
+Borders are `--border-1` 2px or `--border-2` 4px of `--border-ink`.
+
+Iconography: 8/12/16 src px on the same 2x scale, solid single-colour shapes in
+`--text-primary` or the state colour, no gradients, no strokes thinner than 1 src px, no
+rounded corners. Icons are never the only carrier of meaning — the label sits beside them or in
+`aria-label`.
+
+Animation: steps, not eases. `--skeleton` pulses in `steps(2,end)` over 1.2s and stops flat
+under `prefers-reduced-motion: reduce`. Nothing else in Step 1's UI moves; there is no reason
+for a HUD element to animate during the two-tab smoothness check, where the only motion a
+player should see is the characters'.
+
+## 5. HUD look
+
+Five elements, one language (full spec and states in `design/hud/README.md`):
+
+1. **Map plaque** — top-left `panel`: `--text-md` map name in `--text-primary`, `--text-2xs`
+   uppercase subtitle in `--text-muted`.
+2. **Connection pill** — top-right, above the roster: `--surface-scrim` + ink ring, 8px dot in
+   the state colour, `--text-xs` uppercase word. The word changes with the state; colour is
+   never the only signal.
+3. **Roster panel** — top-right: `label` "Players n/8" then one row per player, each with a
+   12px swatch in that player's identity colour and their name.
+4. **Controls hint** — bottom-left `panel`: `label` "Controls" then `--text-xs` rows of
+   `.kbd` chips + verb. Hidden with <kbd>H</kbd>, and its hidden state persists.
+5. **You chip** — bottom-right `panel`: "You" + your swatch and name, so identity never
+   depends on remembering which square was yours.
+
+Corner offsets are `--space-4` (16px) from the stage edge; nothing overlaps another element or
+a character at spawn; dialogs are `--space-12` above the bottom edge, centred.
+
+## 6. Skins
+
+`data-skin="day"` is the default. `data-skin="dusk"` changes the world colours only (an evening
+map later); chrome is unchanged because chrome is measured against the ink scrim, not the sky.
+`data-skin="high-contrast"` is an accessibility variant of the same layout, not a second
+design: surfaces become opaque `#000`, text pure `#FFFFFF`, `--text-muted` #E6E6E6, bevels
+become white inner lines, identity fills go #FFD400 / #7FC8FF. Drawn in
+`components.html` §11 and in the HUD's high-contrast state.
+
+## Reuses
+
+Nothing — this is the first design; the repository held only a LICENSE. `tokens.css` is what
+later designs reuse. The genre conventions borrowed (health/roster top-right or bottom-left,
+chat bottom-left for later steps, quick bars bottom-centre for later steps, per-player colour
+linking) are cited in `design/hud/README.md`.
+
+## System changes
+
+This design **is** the system, so everything in `tokens.css` is new. Deliberately defined early,
+ahead of their first use, so later steps do not invent values: the three `--meter-*` fills and
+`.meter` (first used in Step 2 — HP/EXP — and not shown on the Step-1 HUD at all), the
+`data-skin="dusk"` set, and `.button--primary` / `--danger`.
+
+Two things the system does not have yet, both listed so nobody improvises them in a screen:
+
+- a pixel display font and an icon set (§3, §4);
+- `--world-cloud` used as a decorative class rather than a token only — `.cloud` in the HUD mock
+  is world art and belongs with the map renderer, not with UI.
+
+## Out of scope
+
+Anything PRD #1 puts out of scope: monsters, HP/EXP/levels, loot, inventory, currency, shops,
+NPC dialogue, quests, jobs, skills, chat, parties, menus beyond the reconnect dialog, title
+screen, settings, mobile layouts, sound, and all real world art (it ships with the feature that
+needs it, per the team brief). Character names in the mocks ("Pip", "Jo") and the map name
+("Fernhollow Glade") are original placeholders, not Nexon-derived names.

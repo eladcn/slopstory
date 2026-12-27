@@ -1,0 +1,20 @@
+# design/
+
+The team's Figma. Static HTML mocks on the product's own stylesheet, their screenshots, and the
+spec beside them. Nothing here is product code; the client imports `system/tokens.css` and
+otherwise draws these itself.
+
+| Folder | What it is |
+| --- | --- |
+| `system/` | The style guide and design system: `tokens.css` (palette, tile and sprite size, type, spacing, shape, elevation) and `components.html` (every core component, every state). Every value a screen uses is named here. |
+| `hud/` | Step 1's playing screen: the HUD at 1280 wide, all six states, with the flow, the exact copy and the accessibility notes. |
+
+Rules for anyone adding to this folder:
+
+- One directory per design, on a pull request of its own. A mock is HTML + CSS that links the
+  stylesheet by relative path — no script framework, nothing from another host.
+- Draw every state a screen can be in (empty, loading, error, success), one after another, under a
+  heading naming it, and screenshot each at 1280 wide (phones are out of scope).
+- State the look by token name. A value the system lacks is defined in the system, and listed under
+  **System changes** in the design that needed it.
+- Original art only: no MapleStory sprites, UI art, names or traced lookalikes (team brief, README).

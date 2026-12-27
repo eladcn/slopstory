@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en" data-skin="day">
+<head>
+<meta charset="utf-8">
+<title>SlopStory system — components</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  /* Mock page furniture only (headings, grids). Not part of the system. */
+  body { padding: var(--space-8); }
+  h1 { font-size: var(--text-xl); margin: 0 0 var(--space-2); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  h2 { font-size: var(--text-md); margin: var(--space-12) 0 var(--space-4); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--accent-gold); border-bottom: var(--border-1) solid var(--border-ink); padding-bottom: var(--space-2); }
+  h3 { font-size: var(--text-sm); margin: var(--space-6) 0 var(--space-2); color: var(--text-secondary); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  p.note { color: var(--text-muted); font-size: var(--text-sm); max-width: 92ch; }
+  .row { display: flex; flex-wrap: wrap; gap: var(--space-6); align-items: flex-end; }
+  .cell { display: flex; flex-direction: column; gap: var(--space-2); }
+  .cell > .label { color: var(--text-muted); }
+  .swatch { width: 108px; }
+  .swatch__chip { height: 56px; border: var(--border-1) solid var(--border-ink); box-shadow: var(--elevation-raised); }
+  .swatch__name { font-size: var(--text-2xs); color: var(--text-primary); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  .swatch__hex { font-size: var(--text-2xs); color: var(--text-muted); }
+  .type-row { display: flex; align-items: baseline; gap: var(--space-4); }
+  .type-row .token { font-size: var(--text-2xs); color: var(--text-muted); min-width: 88px; }
+  .bar { height: var(--space-3); width: 240px; background: var(--meter-track); border: var(--border-1) solid var(--border-ink); box-shadow: var(--elevation-inset); position: relative; }
+  .bar__fill { height: 100%; }
+  .world-strip { position: relative; height: 160px; background: linear-gradient(var(--world-sky-high), var(--world-sky)); border: var(--border-1) solid var(--border-ink); overflow: hidden; }
+</style>
+</head>
+<body>
+
+<h1>SlopStory — system components</h1>
+<p class="note">Every element the player can see or press outside the game canvas, at rest, hover, focus, disabled and error. Hover is a static drawing of the hover rule; focus is the real keyboard focus ring. Values come from <code>tokens.css</code> by name.</p>
+
+<h2>1. Palette — world</h2>
+<div class="row">
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-sky)"></div><div class="swatch__name">sky</div><div class="swatch__hex">--world-sky #5FB6E8</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-sky-high)"></div><div class="swatch__name">sky high</div><div class="swatch__hex">--world-sky-high #8FD0F0</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-cloud)"></div><div class="swatch__name">cloud</div><div class="swatch__hex">--world-cloud #DCF1FB</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-hill-far)"></div><div class="swatch__name">hill far</div><div class="swatch__hex">--world-hill-far #6FA98C</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-grass)"></div><div class="swatch__name">grass</div><div class="swatch__hex">--world-grass #57B94B</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-grass-light)"></div><div class="swatch__name">grass lit</div><div class="swatch__hex">--world-grass-light #8FE36B</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-loam)"></div><div class="swatch__name">loam</div><div class="swatch__hex">--world-loam #6B4A2F</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-loam-light)"></div><div class="swatch__name">loam lit</div><div class="swatch__hex">--world-loam-light #8A6440</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--world-ladder-rail)"></div><div class="swatch__name">ladder rail</div><div class="swatch__hex">--world-ladder-rail #A9743F</div></div>
+</div>
+
+<h2>2. Palette — chrome, text, state</h2>
+<div class="row">
+  <div class="swatch"><div class="swatch__chip" style="background:var(--surface-panel)"></div><div class="swatch__name">panel</div><div class="swatch__hex">--surface-panel #2A2140</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--surface-raised)"></div><div class="swatch__name">raised</div><div class="swatch__hex">--surface-raised #3A2E57</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--surface-sunken)"></div><div class="swatch__name">sunken</div><div class="swatch__hex">--surface-sunken #171029</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--page-bg)"></div><div class="swatch__name">page</div><div class="swatch__hex">--page-bg #12101E</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--text-primary);color:var(--text-on-chip);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">text primary</div><div class="swatch__hex">#FFF7E8 · 14.2:1 on panel</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--text-secondary);color:var(--text-on-chip);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">text secondary</div><div class="swatch__hex">#C3B8E0 · 8.1:1</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--text-muted);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">text muted</div><div class="swatch__hex">#9C90C4 · 5.2:1</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--accent-gold);color:var(--text-on-accent);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">gold</div><div class="swatch__hex">#F2C14E · 9.0:1 on panel</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--state-success);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">success</div><div class="swatch__hex">#7BE08A · 9.3:1</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--state-warning);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">warning</div><div class="swatch__hex">#FFC94D · 9.9:1</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--state-danger);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">danger</div><div class="swatch__hex">#FF6B5A · 5.4:1</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--state-focus);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">focus</div><div class="swatch__hex">#8FE8FF · 10.9:1 on panel</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--avatar-local)"></div><div class="swatch__name">you</div><div class="swatch__hex">--avatar-local #FFE07A</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--avatar-remote)"></div><div class="swatch__name">other</div><div class="swatch__hex">--avatar-remote #B7A6FF</div></div>
+</div>
+<p class="note">Sky and cloud are the only colours a UI element never sits on directly — every HUD element is drawn on an ink scrim or panel, because a flat fill on sky measures under 3:1 (see design/hud/README.md, Accessibility).</p>
+
+<h2>3. Type scale</h2>
+<div class="type-row"><span class="token">--text-2xs 10</span><span style="font-size:var(--text-2xs)">Fernhollow Glade</span></div>
+<div class="type-row"><span class="token">--text-xs 12</span><span class="label" style="font-size:var(--text-xs)">Fernhollow Glade</span></div>
+<div class="type-row"><span class="token">--text-sm 14</span><span style="font-size:var(--text-sm)">Fernhollow Glade</span></div>
+<div class="type-row"><span class="token">--text-base 16</span><span style="font-size:var(--text-base);color:var(--text-secondary)">Fernhollow Glade</span></div>
+<div class="type-row"><span class="token">--text-md 20</span><span style="font-size:var(--text-md)">Fernhollow Glade</span></div>
+<div class="type-row"><span class="token">--text-lg 24</span><span style="font-size:var(--text-lg);color:var(--accent-gold)">Fernhollow Glade</span></div>
+<div class="type-row"><span class="token">--text-xl 32</span><span style="font-size:var(--text-xl)">SlopStory</span></div>
+<p class="note">Labels are uppercase at <span class="label">--text-xs</span> or smaller with <span class="label">--tracking-label</span> 1px; sentences (chat, dialogue, tooltips) are sentence case at <span class="label">--text-sm</span> or above. One family until a licensed pixel font lands.</p>
+
+<h2>4. Spacing, shape, elevation</h2>
+<div class="row" style="align-items:flex-start">
+  <div class="cell"><div class="bar" style="width:4px;height:24px;background:var(--accent-gold)"></div><div class="label">1 · 4px</div></div>
+  <div class="cell"><div class="bar" style="width:8px;height:24px;background:var(--accent-gold)"></div><div class="label">2 · 8px</div></div>
+  <div class="cell"><div class="bar" style="width:12px;height:24px;background:var(--accent-gold)"></div><div class="label">3 · 12px</div></div>
+  <div class="cell"><div class="bar" style="width:16px;height:24px;background:var(--accent-gold)"></div><div class="label">4 · 16px</div></div>
+  <div class="cell"><div class="bar" style="width:24px;height:24px;background:var(--accent-gold)"></div><div class="label">6 · 24px</div></div>
+  <div class="cell"><div class="bar" style="width:32px;height:24px;background:var(--accent-gold)"></div><div class="label">8 · 32px = 1 tile</div></div>
+  <div class="cell"><div class="panel" style="width:120px;height:48px"></div><div class="label">panel · elevation-panel + bevel</div></div>
+  <div class="cell"><div style="width:120px;height:48px;background:var(--surface-raised);border:var(--border-1) solid var(--border-ink);box-shadow:var(--elevation-raised)"></div><div class="label">raised · elevation-raised</div></div>
+  <div class="cell"><div style="width:120px;height:48px;background:var(--surface-sunken);border:var(--border-1) solid var(--border-ink);box-shadow:var(--elevation-inset)"></div><div class="label">sunken · elevation-inset</div></div>
+</div>
+<p class="note">Radius is 0 everywhere. Depth is a hard ink offset of 4px (a raised thing) or 8px (a floating thing). No blur, no shadow spread, no drop shadow with alpha.</p>
+
+<h2>5. Panel</h2>
+<div class="row">
+  <div class="cell"><div class="panel"><span class="label">Map</span><div style="font-size:var(--text-md);color:var(--accent-gold)">Fernhollow Glade</div></div><div class="label">panel · rest</div></div>
+  <div class="cell"><div class="panel" style="background:var(--surface-scrim)"><span class="label">panel on scrim</span></div><div class="label">panel · over the world</div></div>
+</div>
+
+<h2>6. Button</h2>
+<div class="row">
+  <div class="cell"><button class="button" type="button">Reconnect</button><div class="label">rest</div></div>
+  <div class="cell"><button class="button" type="button" style="background:var(--surface-panel);color:var(--accent-gold)">Reconnect</button><div class="label">hover</div></div>
+  <div class="cell"><button class="button" type="button" style="outline:var(--border-1) solid var(--state-focus);outline-offset:2px;box-shadow:var(--elevation-raised),0 0 0 4px var(--border-ink)">Reconnect</button><div class="label">focus (keyboard)</div></div>
+  <div class="cell"><button class="button" type="button" style="transform:translateY(4px);box-shadow:none">Reconnect</button><div class="label">active / pressed</div></div>
+  <div class="cell"><button class="button" type="button" disabled>Reconnect</button><div class="label">disabled</div></div>
+  <div class="cell"><button class="button button--primary" type="button">Enter map</button><div class="label">primary</div></div>
+  <div class="cell"><button class="button button--danger" type="button">Quit to title</button><div class="label">danger</div></div>
+</div>
+
+<h2>7. Pill (status)</h2>
+<div class="row">
+  <div class="cell"><span class="pill pill--ok"><span class="pill__dot"></span>Connected</span><div class="label">ok</div></div>
+  <div class="cell"><span class="pill pill--warn"><span class="pill__dot"></span>Reconnecting</span><div class="label">warning</div></div>
+  <div class="cell"><span class="pill pill--bad"><span class="pill__dot"></span>Disconnected</span><div class="label">danger</div></div>
+  <div class="cell"><span class="pill" style="color:var(--text-secondary)"><span class="pill__dot" style="background:var(--text-secondary)"></span>Players 2/8</span><div class="label">neutral</div></div>
+</div>
+<p class="note">Colour is never the only signal: the words differ ("Reconnecting" vs "Disconnected") and the dot appears beside them.</p>
+
+<h2>8. Meters (defined now; first used in step 2 — not shown on the step-1 HUD)</h2>
+<div class="row">
+  <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--hp" style="width:72%"></div><span class="meter__value">36 / 50</span></div><div class="label">hp · 72%</div></div>
+  <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--mp" style="width:40%"></div><span class="meter__value">20 / 50</span></div><div class="label">mp · 40%</div></div>
+  <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--xp" style="width:12%"></div><span class="meter__value">12 / 100 XP</span></div><div class="label">xp · 12%</div></div>
+  <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--hp" style="width:0%"></div><span class="meter__value" style="color:var(--text-muted)">empty</span></div><div class="label">empty · track + value</div></div>
+</div>
+<p class="note">The number is always printed inside the bar, so a bar never carries meaning by colour or length alone. Track is <span class="label">--meter-track</span> (17.3:1 against cream text, 5.0:1 against the red fill — WCAG 1.4.11).</p>
+
+<h2>9. Placeholder avatars, nameplates, world pieces</h2>
+<div class="world-strip">
+  <div class="ground" style="bottom:0;height:32px"></div>
+  <div class="platform" style="left:224px;bottom:112px;width:160px"></div>
+  <div class="ladder" style="left:420px;bottom:32px;height:80px"></div>
+  <div class="avatar avatar--local" style="left:96px;bottom:32px"></div>
+  <span class="nameplate nameplate--local" style="left:108px;bottom:88px">You · Pip</span>
+  <div class="avatar avatar--remote" style="left:288px;bottom:124px"></div>
+  <span class="nameplate nameplate--remote" style="left:300px;bottom:180px">Jo</span>
+</div>
+<p class="note">Task #3 ships these solid rects. The 2px ink outline is load-bearing: a bare gold fill on grass is 1.9:1 and a bare lilac fill is 1.2:1, both under the 3:1 floor for meaningful visuals; with the ink outline the silhouette reads at 7.4:1.</p>
+
+<h2>10. Key chip and skeleton</h2>
+<div class="row" style="align-items:center">
+  <div class="cell"><span class="kbd">←</span><span class="kbd">→</span><span class="kbd">Space</span><span class="kbd">↓</span><div class="label">kbd · rest</div></div>
+  <div class="cell"><div class="skeleton" style="width:180px;height:16px"></div><div class="label">skeleton · loading (steps, no easing)</div></div>
+</div>
+
+<h2>11. High-contrast skin</h2>
+<div data-skin="high-contrast" style="background:var(--page-bg);padding:var(--space-4);border:var(--border-1) solid var(--border-ink)">
+  <div class="row">
+    <div class="cell"><div class="panel"><span class="label">Map</span><div style="font-size:var(--text-md);color:var(--accent-gold)">Fernhollow Glade</div></div><div class="label">panel · opaque ink, white text</div></div>
+    <div class="cell"><span class="pill pill--ok"><span class="pill__dot"></span>Connected</span><div class="label">pill</div></div>
+    <div class="cell"><button class="button" type="button">Reconnect</button><div class="label">button</div></div>
+    <div class="cell"><div style="position:relative;width:200px;height:96px;background:linear-gradient(var(--world-sky-high),var(--world-sky))"><div class="avatar avatar--local" style="left:16px;bottom:0"></div><div class="avatar avatar--remote" style="left:96px;bottom:0"></div></div><div class="label">avatars · #FFD400 / #7FC8FF</div></div>
+  </div>
+</div>
+<p class="note">An accessibility variant of the same layout, not a separate design: surfaces go opaque ink, text pure white, bevels become white inner lines. Shipped as <span class="label">data-skin="high-contrast"</span> on the stage root.</p>
+
+</body>
+</html>
