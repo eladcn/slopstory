@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en" data-skin="day">
+<head>
+<meta charset="utf-8">
+<title>SlopStory — game HUD (Step 1, 1280 wide)</title>
+<link rel="stylesheet" href="../system/tokens.css">
+<style>
+  /* Mock page furniture: the state headings and the gaps between stages. Not the system. */
+  /* No page padding: a stage is exactly 1280 CSS px and the 1280-wide screenshot
+   * must show all 40 tiles of it. Headings are indented instead. */
+  body { padding: var(--space-8) 0; }
+  h1 { font-size: var(--text-xl); margin: 0 0 var(--space-2) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  h2 { font-size: var(--text-md); margin: var(--space-16) 0 var(--space-4) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--accent-gold); }
+  p.note { color: var(--text-muted); font-size: var(--text-sm); max-width: 96ch; margin: 0 0 var(--space-4) var(--space-8); }
+  code { font-size: var(--text-sm); color: var(--text-secondary); }
+
+  /* Screen layout. Every offset is a spacing token; only the anchoring is screen-local. */
+  .hud-anchor { position: absolute; z-index: 5; }
+  .hud-map { top: var(--space-4); left: var(--space-4); }
+  .hud-right { top: var(--space-4); right: var(--space-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); }
+  .hud-controls { bottom: var(--space-4); left: var(--space-4); }
+  .hud-me { bottom: var(--space-4); right: var(--space-4); }
+  .hud-callout { bottom: var(--space-12); left: 50%; transform: translateX(-50%); }
+  .hud-map__name { font-size: var(--text-md); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .hud-map__sub { font-size: var(--text-2xs); color: var(--text-muted); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  .roster { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-1); }
+  .roster__row { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .roster__swatch { width: var(--space-3); height: var(--space-3); border: var(--border-1) solid var(--border-ink); }
+  .roster__row--you { color: var(--nameplate-local); }
+  .controls-list { display: flex; flex-direction: column; gap: var(--space-1); }
+  .controls-list li { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary); letter-spacing: var(--tracking-label); text-transform: uppercase; list-style: none; }
+  .controls-list ul { margin: 0; padding: 0; }
+  .callout__url { display: inline-block; margin-top: var(--space-2); padding: 0 var(--space-2); background: var(--surface-sunken); border: var(--border-1) solid var(--border-ink); color: var(--text-primary); font-size: var(--text-sm); }
+
+  /* Decorative cloud — world art, proposed for tokens.css (see README, System changes). */
+  /* Decorative world art: no ink outline (that is UI's language) and lowered opacity,
+   * so nothing in the sky competes with a HUD panel for attention. */
+  .cloud { position: absolute; background: var(--world-cloud); opacity: 0.55; }
+  .hill { position: absolute; left: 0; right: 0; background: var(--world-hill-near); border-top: var(--border-1) solid var(--border-ink); }
+
+  /* One state on its own: the page becomes exactly the stage, 1280 x 704. */
+  body.single { padding: 0; }
+  body.single h1, body.single p.note, body.single h2 { display: none; }
+  body.single section.state { margin: 0; }
+</style>
+</head>
+<body>
+
+<h1>SlopStory — game HUD</h1>
+<p class="note">The whole of the Step-1 interface: a fixed <code>1280 x 704</code> stage (40 x 22 tiles of 32px) with five HUD elements on an ink scrim. The map inside each stage is a stand-in drawn with the system's world classes; the real layout is data in <code>packages/shared/src/world.ts</code>. States are drawn one after another. Desktop only — phones are out of scope (team brief).</p>
+
+<section class="state" id="state-success"><h2>State: success — two players present (this is the normal view)</h2>
+<p class="note">Both tabs show the same map, this tab's own gold avatar and the other player's lilac avatar. Roster reads 2/8 and lists both names.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nameplate nameplate--local" style="left:332px;bottom:152px">You · Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nameplate nameplate--remote" style="left:912px;bottom:292px">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-loading"><h2>State: loading — joining the room</h2>
+<p class="note">Before the first server snapshot: the world and this player's avatar are drawn (nothing waits on the network), the roster is a skeleton, the pill says <em>Joining</em>. The controls hint is shown at full prominence on first visit.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nameplate nameplate--local" style="left:332px;bottom:152px">Pip</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--warn"><span class="pill__dot"></span>Joining</span>
+    <div class="panel" role="status" aria-busy="true" aria-live="polite" aria-label="Players in this map">
+      <span class="label visually-hidden">Loading player list</span>
+      <span class="skeleton label" style="display:block;width:88px" aria-hidden="true">&nbsp;</span>
+      <div class="roster">
+        <span class="skeleton roster__row" style="display:block;width:120px;color:transparent" aria-hidden="true">&nbsp;</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-empty"><h2>State: empty — you are the only player here</h2>
+<p class="note">The two-tab check depends on this state: the roster drops to 1/8 and a single callout tells the player the one thing that makes the second player exist. It dismisses with <span class="kbd">Esc</span> or when a second player joins.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:1008px;bottom:96px"></div>
+  <span class="nameplate nameplate--local" style="left:1020px;bottom:152px">You · Pip</span>
+
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 1/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-callout panel" role="status">
+    <div class="hud-map__name" style="font-size:var(--text-sm)">You are the only one here</div>
+    <div style="font-size:var(--text-sm);color:var(--text-secondary);margin-top:var(--space-1)">Open this address in a second tab to bring a friend into the same map.</div>
+    <span class="callout__url">http://localhost:2567</span>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-warning"><h2>State: warning — reconnecting</h2>
+<p class="note">The room dropped and Colyseus is retrying. The last known positions freeze on screen, avatars keep their nameplates, the pill changes word and colour, and the roster keeps its last content rather than clearing — clearing would read as the other player leaving.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nameplate nameplate--local" style="left:332px;bottom:152px">You · Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nameplate nameplate--remote" style="left:912px;bottom:292px">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--warn"><span class="pill__dot"></span>Reconnecting</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-error"><h2>State: error — disconnected</h2>
+<p class="note">Retries are exhausted. Input stops mattering, so the one control that does something is offered: <em>Reconnect</em>, which re-enters the room. The world dims behind an ink scrim so the message cannot be missed against bright grass or sky.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <div style="position:absolute;inset:0;background:var(--surface-scrim);z-index:4"></div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--bad"><span class="pill__dot"></span>Disconnected</span>
+  </div>
+
+  <div class="hud-anchor hud-callout panel" role="alertdialog" aria-labelledby="dc-title" aria-describedby="dc-body" style="text-align:center;min-width:384px">
+    <div id="dc-title" class="hud-map__name" style="color:var(--state-danger)">Lost connection</div>
+    <div id="dc-body" style="font-size:var(--text-sm);color:var(--text-secondary);margin:var(--space-2) 0 var(--space-4)">Your character has been left in Fernhollow Glade. Reconnect to carry on where you stopped.</div>
+    <!-- Keyboard path: opening this dialog moves focus straight to the only control,
+       so the mock draws the real focus ring (:focus-visible) on it. -->
+    <button class="button button--primary" type="button" style="outline:var(--border-1) solid var(--state-focus);outline-offset:2px;box-shadow:var(--elevation-raised),0 0 0 4px var(--border-ink)">Reconnect</button>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-high-contrast"><h2>State: success — high-contrast skin, controls hint hidden</h2>
+<p class="note"><code>data-skin="high-contrast"</code> on the stage root, and the controls hint hidden with <span class="kbd">H</span> (its state persists between visits). Same layout, same copy.</p>
+<div class="stage" data-skin="high-contrast">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nameplate nameplate--local" style="left:332px;bottom:152px">You · Pip</span>
+  <div class="avatar avatar--remote" style="left:600px;bottom:332px"></div>
+  <span class="nameplate nameplate--remote" style="left:612px;bottom:388px">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+</section>
+
+<script>
+  /* Mock-only affordance, not part of the system: #state-<name> (or ?state=) shows one
+   * state at a time so it can be screenshotted at the stage's exact 1280 px. */
+  const want = (location.hash.replace('#state-','') || new URLSearchParams(location.search).get('state') || '').trim();
+  if (want) {
+    document.querySelectorAll('section.state').forEach(s => { if (s.id !== 'state-' + want) s.remove(); });
+    // The screenshot of one state is exactly one stage: 1280 x 704, nothing around it.
+    document.body.classList.add('single');
+  }
+</script>
+</body>
+</html>

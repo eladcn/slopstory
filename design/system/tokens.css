@@ -1,0 +1,377 @@
+/* SlopStory design system — the product's only stylesheet for UI.
+ * Everything the player sees outside the game canvas is drawn from these tokens.
+ * Mocks under design/ link this file; the client imports it. Do not restate these
+ * values in a screen — a value missing here is a change to this file.
+ *
+ * Scale: the world is authored at 16 source pixels per tile and shown at 2x, so
+ * 1 source pixel = 2 CSS pixels (--pixel). Every size below is a whole number of
+ * source pixels, so nothing lands on a half pixel and pixel art stays crisp.
+ */
+
+:root {
+  /* ---- geometry: tile and sprite size (the map contract with packages/shared) ---- */
+  --pixel: 2px;            /* 1 source pixel on screen */
+  --tile: 32px;            /* 1 map tile = 16 source px at 2x */
+  --tile-half: 16px;
+  --tile-quarter: 8px;
+  --stage-w: 1280px;       /* 40 tiles */
+  --stage-h: 704px;        /* 22 tiles */
+  --avatar-w: 24px;        /* placeholder avatar / hero sprite: 12 x 24 source px */
+  --avatar-h: 48px;        /* 0.75 tile wide, 1.5 tiles tall */
+  --avatar-outline: 2px;   /* ink outline — carries the avatar over any world colour */
+  --platform-h: 12px;      /* one-way platform visual: 8px grass lip + 4px loam */
+  --ladder-w: 32px;        /* one tile wide */
+  --ladder-rail: 4px;
+  --ladder-rung: 4px;
+  --rung-gap: 8px;
+  --icon-sm: 16px;         /* 8 source px */
+  --icon-md: 24px;         /* 12 source px */
+  --icon-lg: 32px;         /* 16 source px */
+
+  /* ---- spacing scale (whole source pixels) ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ---- shape: pixel UI has no radius; depth is a hard ink offset, never a blur ---- */
+  --radius: 0px;
+  --border-1: 2px;
+  --border-2: 4px;
+  --elevation-flat: none;
+  --elevation-raised: 0 4px 0 0 var(--border-ink);
+  --elevation-panel: 0 0 0 2px var(--border-ink), 0 4px 0 0 var(--border-ink);
+  --elevation-float: 0 0 0 2px var(--border-ink), 0 8px 0 0 var(--border-sunken);
+  --elevation-inset: inset 0 2px 0 0 rgba(23, 16, 41, 0.75);
+  --bevel: inset 0 2px 0 0 rgba(255, 247, 232, 0.14);
+
+  /* ---- type ----
+   * One family, monospaced and uppercase for labels, until a licensed pixel font
+   * lands (see design/system/README.md, System changes). When it does, only
+   * --font-hud changes. Sizes are whole CSS pixels so pixel glyphs stay aligned. */
+  --font-hud: ui-monospace, "DejaVu Sans Mono", "Liberation Mono", Menlo, monospace;
+  --text-2xs: 10px;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-md: 20px;
+  --text-lg: 24px;
+  --text-xl: 32px;
+  --leading-tight: 1.2;
+  --leading: 1.4;
+  --tracking-label: 1px;
+
+  /* ---- world: day skin (Fernhollow Glade, step 1) ---- */
+  --world-sky: #5FB6E8;
+  --world-sky-high: #8FD0F0;
+  --world-cloud: #DCF1FB;
+  --world-hill-far: #6FA98C;
+  --world-hill-near: #4E8F72;
+  --world-grass: #57B94B;
+  --world-grass-light: #8FE36B;
+  --world-grass-dark: #2F7A2C;
+  --world-loam: #6B4A2F;
+  --world-loam-light: #8A6440;
+  --world-loam-dark: #4A3220;
+  --world-stone: #7A7A92;
+  --world-stone-dark: #55556B;
+  --world-ladder-rail: #A9743F;
+  --world-ladder-rung: #C79355;
+
+  /* ---- surfaces: one dark panel family, always seated on an ink scrim ---- */
+  --surface-panel: #2A2140;
+  --surface-raised: #3A2E57;
+  --surface-sunken: #171029;
+  --surface-scrim: rgba(23, 16, 41, 0.82);
+  --surface-chip: #FFF7E8;
+  --border-ink: #171029;
+  --border-sunken: #12101E;
+  --page-bg: #12101E;
+
+  /* ---- text roles (ratio vs its surface, measured, in README) ---- */
+  --text-primary: #FFF7E8;    /* 14.2:1 on --surface-panel */
+  --text-secondary: #C3B8E0;  /* 8.1:1 on --surface-panel */
+  --text-muted: #9C90C4;      /* 5.2:1 on --surface-panel, 6.0:1 on --surface-sunken */
+  --text-on-accent: #171029;  /* on gold / cream fills */
+  --text-on-chip: #241C38;    /* 15.2:1 on --surface-chip */
+
+  /* ---- accents and states ---- */
+  --accent-gold: #F2C14E;      /* level, our own currency, the important number */
+  --accent-gold-deep: #C9962F;
+  --state-success: #7BE08A;    /* connected, join */
+  --state-warning: #FFC94D;    /* reconnecting */
+  --state-danger: #FF6B5A;     /* disconnected, failure text */
+  --state-danger-fill: #C33A26;/* filled danger button, cream text 5.0:1 */
+  --state-focus: #8FE8FF;      /* focus ring, always paired with an ink ring */
+  --meter-track: #171029;
+  --meter-hp: #E4573D;         /* used from step 2; defined here so bars look alike */
+  --meter-mp: #4FA3E8;
+  --meter-xp: #F2C14E;
+  --skeleton: #3A2E57;
+  --skeleton-hi: #4B3D70;
+
+  /* ---- player identity: local vs remote must be told apart at a glance ---- */
+  --avatar-local: #FFE07A;
+  --avatar-remote: #B7A6FF;
+  --nameplate-local: var(--accent-gold);
+  --nameplate-remote: var(--avatar-remote);
+
+  color-scheme: dark;
+}
+
+/* Dusk skin for evening maps: world colours only — panels stay as they are,
+ * because they sit on an ink scrim and their contrast is measured against it. */
+[data-skin="dusk"] {
+  --world-sky: #2E3A6B;
+  --world-sky-high: #3E4C82;
+  --world-cloud: #6B77A8;
+  --world-hill-far: #35456B;
+  --world-hill-near: #2A3A57;
+  --world-grass: #3E7A5C;
+  --world-grass-light: #5C9B74;
+  --world-grass-dark: #23503C;
+  --world-loam: #4A3A4F;
+  --world-loam-light: #63506A;
+  --world-loam-dark: #2E2438;
+}
+
+/* High-contrast skin: an accessibility variant, not a theme for looks. Panels go
+ * fully opaque ink, text goes pure white, outlines thicken. WCAG 1.4.11 friendly. */
+[data-skin="high-contrast"] {
+  --surface-panel: #000000;
+  --surface-raised: #000000;
+  --surface-scrim: rgba(0, 0, 0, 0.96);
+  --text-primary: #FFFFFF;
+  --text-secondary: #FFFFFF;
+  --text-muted: #E6E6E6;
+  --border-ink: #000000;
+  --avatar-local: #FFD400;
+  --avatar-remote: #7FC8FF;
+  --bevel: inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+/* ---- page frame: the game is a fixed 1280x704 stage, letterboxed, never stretched
+ * to a fractional size (fractional scaling blurs pixel art). ---- */
+* { box-sizing: border-box; }
+
+html,
+body {
+  margin: 0;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font-family: var(--font-hud);
+  font-size: var(--text-base);
+  line-height: var(--leading);
+  -webkit-font-smoothing: none;
+}
+
+img,
+canvas,
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.stage {
+  position: relative;
+  width: var(--stage-w);
+  height: var(--stage-h);
+  overflow: hidden;
+  background: linear-gradient(var(--world-sky-high), var(--world-sky) 55%, var(--world-sky) 100%);
+  outline: var(--border-1) solid var(--border-ink);
+}
+
+/* ---- focus: double ring. The cyan alone fails against sky, so ink sits under it
+ * and the ring is always >= 3:1 against whatever it lands on (WCAG 1.4.11). ---- */
+:focus-visible {
+  outline: var(--border-1) solid var(--state-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--border-ink);
+}
+
+.label {
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- panel: the base chrome every HUD element is built from ---- */
+.panel {
+  background: var(--surface-panel);
+  border: var(--border-1) solid var(--border-ink);
+  box-shadow: var(--elevation-panel), var(--bevel);
+  padding: var(--space-2) var(--space-3);
+}
+
+/* ---- world pieces, defined once so a mock and the client draw the same map ---- */
+.ground {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background:
+    linear-gradient(var(--world-grass-light), var(--world-grass) 8px, var(--world-loam-light) 12px, var(--world-loam) 20px, var(--world-loam-dark));
+  border-top: var(--border-1) solid var(--border-ink);
+}
+
+.platform {
+  position: absolute;
+  height: var(--platform-h);
+  background: linear-gradient(var(--world-grass-light) 0 8px, var(--world-loam) 8px 12px);
+  border: var(--border-1) solid var(--border-ink);
+}
+
+.ladder {
+  position: absolute;
+  width: var(--ladder-w);
+  background:
+    linear-gradient(var(--world-ladder-rail), var(--world-ladder-rail)) left center / var(--ladder-rail) 100% no-repeat,
+    linear-gradient(var(--world-ladder-rail), var(--world-ladder-rail)) right center / var(--ladder-rail) 100% no-repeat,
+    repeating-linear-gradient(var(--world-ladder-rung) 0 var(--ladder-rung), transparent var(--ladder-rung) var(--rung-gap));
+  outline: var(--border-1) solid var(--border-ink);
+  outline-offset: 0;
+}
+
+/* ---- placeholder avatar: task #3 ships solid rects, so the mocks ship solid rects.
+ * The ink outline is not decoration — it is what keeps a flat fill legible on grass,
+ * loam or sky (measured in design/hud/README.md). ---- */
+.avatar {
+  position: absolute;
+  width: var(--avatar-w);
+  height: var(--avatar-h);
+  border: var(--avatar-outline) solid var(--border-ink);
+}
+
+.avatar--local { background: var(--avatar-local); }
+.avatar--remote { background: var(--avatar-remote); }
+
+.nameplate {
+  position: absolute;
+  transform: translateX(-50%);
+  padding: 0 var(--space-2);
+  background: var(--surface-scrim);
+  border: var(--border-1) solid var(--border-ink);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  white-space: nowrap;
+}
+
+.nameplate--local { color: var(--nameplate-local); }
+.nameplate--remote { color: var(--nameplate-remote); }
+
+/* ---- meter: defined in the system now so every bar in later steps matches.
+ * Step 1 has no HP or EXP (PRD #1 out of scope) — it appears in the style guide
+ * only, and the HUD mocks do not show it. ---- */
+.meter {
+  position: relative;
+  height: var(--space-3);
+  background: var(--meter-track);
+  border: var(--border-1) solid var(--border-ink);
+  box-shadow: var(--elevation-inset);
+}
+
+.meter__fill { height: 100%; }
+.meter__fill--hp { background: var(--meter-hp); }
+.meter__fill--mp { background: var(--meter-mp); }
+.meter__fill--xp { background: var(--meter-xp); }
+.meter__value {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-2xs);
+  color: var(--text-primary);
+  text-shadow: 1px 1px 0 var(--border-ink);
+}
+
+/* ---- button ---- */
+.button {
+  font: inherit;
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-primary);
+  background: var(--surface-raised);
+  border: var(--border-1) solid var(--border-ink);
+  box-shadow: var(--elevation-raised);
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+}
+
+.button:hover { background: var(--surface-panel); color: var(--accent-gold); }
+.button:active { transform: translateY(4px); box-shadow: none; }
+.button--primary { background: var(--accent-gold); color: var(--text-on-accent); }
+.button--primary:hover { background: var(--accent-gold-deep); color: var(--text-primary); }
+.button--danger { background: var(--state-danger-fill); color: var(--text-primary); }
+.button[disabled],
+.button[aria-disabled="true"] {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* ---- pill: connection and status ---- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  background: var(--surface-scrim);
+  border: var(--border-1) solid var(--border-ink);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.pill__dot { width: var(--space-2); height: var(--space-2); background: currentColor; }
+.pill--ok { color: var(--state-success); }
+.pill--warn { color: var(--state-warning); }
+.pill--bad { color: var(--state-danger); }
+
+/* ---- kbd: key chips in the controls hint ---- */
+.kbd {
+  display: inline-block;
+  min-width: var(--space-6);
+  padding: 0 var(--space-2);
+  background: var(--surface-chip);
+  color: var(--text-on-chip);
+  border: var(--border-1) solid var(--border-ink);
+  box-shadow: var(--elevation-raised);
+  font-size: var(--text-xs);
+  text-align: center;
+  text-transform: uppercase;
+}
+
+/* ---- skeleton: loading state, animated by opacity only (no blur, no easing games) ---- */
+.skeleton {
+  background: var(--skeleton);
+  box-shadow: var(--elevation-inset);
+  color: transparent;
+  animation: skeleton-pulse 1.2s steps(2, end) infinite;
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% { background: var(--skeleton); }
+  50% { background: var(--skeleton-hi); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; background: var(--skeleton-hi); }
+}
