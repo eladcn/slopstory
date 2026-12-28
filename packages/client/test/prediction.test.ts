@@ -1,0 +1,251 @@
+import { Client, type Room } from '@colyseus/sdk';
+import { MAIN_WORLD, PLAYER_H, PLAYER_W, type MoveInput } from '@slopstory/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
+import { createPrediction, type Prediction } from '../src/prediction';
+
+const FRAME_MS = 16;
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const ground = MAIN_WORLD.platforms.find((p) => !p.oneWay)!;
+const ledge = MAIN_WORLD.platforms.find((p) => p.oneWay)!;
+const STAND_Y = ground.y - PLAYER_H;
+const LEDGE_STAND_Y = ledge.y - PLAYER_H;
+const LEDGE_RIGHT_EDGE_X = ledge.x + ledge.w - PLAYER_W;
+
+interface NetPlayer {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  onGround: boolean;
+  anim: 'idle' | 'run' | 'jump';
+}
+
+let server: TestServer;
+const joined: Room[] = [];
+
+async function join(): Promise<Room> {
+  const room = await new Client(BASE_URL(server.port)).joinOrCreate('map');
+  joined.push(room);
+  return room;
+}
+
+async function joinPair(): Promise<{ a: Room; b: Room }> {
+  const a = await join();
+  const b = await join();
+  for (
+    let i = 0;
+    i < 200 && !(a.state.players.has(b.sessionId) && b.state.players.has(a.sessionId));
+    i++
+  ) {
+    await wait(20);
+  }
+  expect(a.state.players.has(b.sessionId)).toBe(true);
+  return { a, b };
+}
+
+const raw = (room: Room, id: string): NetPlayer | undefined => room.state?.players?.get(id);
+
+/** Hold an input, driving one prediction loop per ~16 ms frame — the same loop GameScene runs. */
+async function hold(
+  prediction: Prediction,
+  ms: number,
+  input: MoveInput,
+  sample?: (frame: number) => void,
+): Promise<number> {
+  const deadline = performance.now() + ms;
+  let frames = 0;
+  while (performance.now() < deadline) {
+    prediction.step(prediction.predict.tick(performance.now()), input.moveX, input.jump);
+    sample?.(frames++);
+    await wait(FRAME_MS);
+  }
+  return frames;
+}
+
+/** Let the last inputs land and the smoothing decay without sending anything new. */
+const settle = (prediction: Prediction): Promise<number> =>
+  hold(prediction, 1200, { moveX: 0, jump: false });
+
+async function attach(prediction: Prediction): Promise<void> {
+  prediction.attach();
+  for (let i = 0; i < 200 && !prediction.attachLocal(); i++) await wait(FRAME_MS);
+  expect(prediction.attachLocal()).toBe(true);
+}
+
+/** Drive input until the authoritative state satisfies `stop` — input is the only lever the client has. */
+async function driveUntil(
+  prediction: Prediction,
+  room: Room,
+  id: string,
+  what: string,
+  stop: (p: NetPlayer) => boolean,
+  inputFor: (p: NetPlayer, frame: number) => MoveInput,
+  ms = 20_000,
+): Promise<void> {
+  const deadline = performance.now() + ms;
+  let frame = 0;
+  for (;;) {
+    const p = raw(room, id);
+    if (p && stop(p)) return;
+    const input = inputFor(
+      p ?? { x: 0, y: 0, vx: 0, vy: 0, facing: 1, onGround: false, anim: 'idle' },
+      frame++,
+    );
+    prediction.step(prediction.predict.tick(performance.now()), input.moveX, input.jump);
+    await wait(FRAME_MS);
+    if (performance.now() > deadline) {
+      throw new Error(`never ${what} — authoritative state was ${JSON.stringify(p)}`);
+    }
+  }
+}
+
+const distinct = (values: number[]): number => new Set(values.map((v) => v.toFixed(3))).size;
+
+beforeAll(async () => {
+  server = await startTestServer();
+}, 60_000);
+
+afterAll(async () => {
+  await Promise.allSettled(joined.map((room) => room.leave(true)));
+  await server?.stop();
+});
+
+describe('client prediction', () => {
+  it('renders a remote player continuously, not at the 30 Hz tick rate', async () => {
+    const { a, b } = await joinPair();
+    const pa = createPrediction(a);
+    const pb = createPrediction(b);
+    await attach(pa);
+    await attach(pb);
+
+    // B holds run; A only renders. Warm up first so the interpolation buffer is filled.
+    await Promise.all([
+      hold(pa, 400, { moveX: 0, jump: false }),
+      hold(pb, 400, { moveX: 1, jump: false }),
+    ]);
+
+    const rendered: number[] = [];
+    const authoritative: number[] = [];
+    const [frames] = await Promise.all([
+      hold(pa, 1500, { moveX: 0, jump: false }, () => {
+        const drawn = pa.renderPos(b.sessionId);
+        const truth = raw(a, b.sessionId);
+        if (drawn && truth) {
+          rendered.push(drawn.x);
+          authoritative.push(truth.x);
+        }
+      }),
+      hold(pb, 1500, { moveX: 1, jump: false }),
+    ]);
+
+    expect(frames).toBeGreaterThanOrEqual(60);
+    expect(frames).toBeLessThanOrEqual(100);
+    console.log(
+      `[prediction] remote ${b.sessionId}: ${frames} frames, rendered ${distinct(rendered)} distinct, ` +
+        `server ${distinct(authoritative)} distinct, drawn x ${rendered[0]!.toFixed(2)} → ` +
+        `${rendered[rendered.length - 1]!.toFixed(2)}`,
+    );
+    expect(distinct(rendered)).toBeGreaterThanOrEqual(frames * 0.9);
+    expect(distinct(authoritative)).toBeLessThanOrEqual(distinct(rendered) * 0.6);
+
+    let backwards = 0;
+    for (let i = 1; i < rendered.length; i++) {
+      if (rendered[i]! < rendered[i - 1]! - 1e-6) backwards++;
+    }
+    expect(backwards).toBe(0);
+  }, 120_000);
+
+  it('moves the local avatar on the frame the key goes down and settles on the server position', async () => {
+    const { a } = await joinPair();
+    const pa = createPrediction(a);
+    await attach(pa);
+
+    const rendered: number[] = [];
+    const authoritative: number[] = [];
+    const frames = await hold(pa, 1400, { moveX: 1, jump: false }, () => {
+      const drawn = pa.renderPos(a.sessionId);
+      const truth = raw(a, a.sessionId);
+      if (drawn && truth) {
+        rendered.push(drawn.x);
+        authoritative.push(truth.x);
+      }
+    });
+
+    expect(frames).toBeGreaterThanOrEqual(60);
+    expect(frames).toBeLessThanOrEqual(100);
+    console.log(
+      `[prediction] local ${a.sessionId}: ${frames} frames, rendered ${distinct(rendered)} distinct, ` +
+        `server ${distinct(authoritative)} distinct`,
+    );
+    expect(distinct(rendered)).toBeGreaterThanOrEqual(frames * 0.9);
+    expect(distinct(authoritative)).toBeLessThanOrEqual(distinct(rendered) * 0.6);
+
+    await settle(pa);
+    const drawn = pa.renderPos(a.sessionId);
+    const truth = raw(a, a.sessionId);
+    console.log(
+      `[prediction] settled predicted x=${drawn?.x.toFixed(6)} y=${drawn?.y.toFixed(6)} ` +
+        `server x=${truth?.x.toFixed(6)} y=${truth?.y.toFixed(6)} ` +
+        `diff=${Math.abs((drawn?.x ?? 0) - (truth?.x ?? 0)).toFixed(9)} ` +
+        `(rendered ${distinct(rendered)}/${frames} frames, server ${distinct(authoritative)})`,
+    );
+    expect(drawn).toBeDefined();
+    expect(truth).toBeDefined();
+    expect(Math.abs(drawn!.x - truth!.x)).toBeLessThan(1e-6);
+  }, 120_000);
+
+  it('lands a predicted jump off the ledge edge on the same x/y the server reports', async () => {
+    const { a } = await joinPair();
+    const pa = createPrediction(a);
+    await attach(pa);
+    const id = a.sessionId;
+
+    // run right, hopping until the avatar is standing on the ledge
+    await driveUntil(
+      pa,
+      a,
+      id,
+      'stood on the ledge',
+      (p) => p.onGround && p.y === LEDGE_STAND_Y,
+      (p, f) => ({
+        moveX: 1,
+        jump: p.onGround && f % 4 === 0,
+      }),
+    );
+
+    // run to the ledge's right edge, then jump off it still running right
+    await driveUntil(
+      pa,
+      a,
+      id,
+      'reached the ledge edge',
+      (p) => p.onGround && p.x >= LEDGE_RIGHT_EDGE_X - 12,
+      () => ({ moveX: 1, jump: false }),
+    );
+    await driveUntil(
+      pa,
+      a,
+      id,
+      'landed back on the ground',
+      (p) => p.onGround && p.y === STAND_Y && p.x > ledge.x + ledge.w - PLAYER_W,
+      (p) => ({ moveX: 1, jump: p.onGround }),
+    );
+
+    await settle(pa);
+    const drawn = pa.renderPos(id);
+    const truth = raw(a, id);
+    console.log(
+      `[prediction] ledge landing predicted x=${drawn?.x.toFixed(6)} y=${drawn?.y.toFixed(6)} ` +
+        `server x=${truth?.x.toFixed(6)} y=${truth?.y.toFixed(6)} onGround=${truth?.onGround}`,
+    );
+    expect(truth).toBeDefined();
+    expect(truth!.onGround).toBe(true);
+    expect([STAND_Y, LEDGE_STAND_Y]).toContain(truth!.y);
+    expect(Math.abs(drawn!.x - truth!.x)).toBeLessThan(1e-6);
+    expect(Math.abs(drawn!.y - truth!.y)).toBeLessThan(1e-6);
+    expect(pa.localAnim()).toBe('idle');
+    expect(truth!.x).toBeLessThanOrEqual(MAIN_WORLD.width - PLAYER_W);
+  }, 120_000);
+});

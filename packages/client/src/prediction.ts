@@ -1,0 +1,127 @@
+import { type InputHandle, type Room } from '@colyseus/sdk';
+import { Predict } from '@colyseus/sdk/predict';
+import {
+  LOCAL_SMOOTH_MS,
+  MAIN_WORLD,
+  REMOTE_LERP_MS,
+  playerAnim,
+  sanitizeInput,
+  stepPlayer,
+  type PlayerSim,
+} from '@slopstory/shared';
+
+/** The server's declared input schema (MapRoom.defineInput), minus its schema surface. */
+export interface MoveInputWire {
+  moveX: number;
+  jump: boolean;
+}
+
+interface PlayerState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  onGround: boolean;
+}
+
+const IDLE_SIM: PlayerSim = {
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  onGround: true,
+  facing: 1,
+  prevJump: false,
+};
+
+export interface Prediction {
+  predict: Predict;
+  input: InputHandle<MoveInputWire>;
+  attach(): void;
+  attachLocal(): boolean;
+  step(count: number, moveX: -1 | 0 | 1, jump: boolean): void;
+  renderPos(id: string): { x: number; y: number } | undefined;
+  localAnim(): 'idle' | 'run' | 'jump';
+  localFacing(): 1 | -1;
+}
+
+/**
+ * The prediction seam: local player predicted with the shared `stepPlayer`, remotes lerped by the SDK.
+ * Phaser- and DOM-free on purpose, so a node test drives it against the real server.
+ */
+export function createPrediction(room: Room): Prediction {
+  const predict = Predict.get(room, { mode: 'lerp', delay: REMOTE_LERP_MS });
+  const input = room.input<MoveInputWire>({ mode: 'reliable' });
+
+  let sim: PlayerSim | undefined; // the predicted sim; its existence means self is reconciling
+  const jumpBySeq = new Map<number, boolean>(); // jump held per sent input — the server's prevJump at the ack
+
+  return {
+    predict,
+    input,
+
+    attach(): void {
+      predict.attachAll('players', { mode: 'lerp', fields: ['x', 'y'], delay: REMOTE_LERP_MS });
+    },
+
+    attachLocal(): boolean {
+      if (sim) return true;
+      const self = room.state?.players?.get(room.sessionId) as PlayerState | undefined;
+      if (!self) return false;
+      const live: PlayerSim = {
+        x: self.x,
+        y: self.y,
+        vx: self.vx,
+        vy: self.vy,
+        onGround: self.onGround,
+        facing: 1,
+        prevJump: false,
+      };
+      sim = live;
+      predict.sim({
+        input,
+        world: { p: self, sim: live }, // p is a decoded schema instance ⇒ auto-bound mirror; sim is opaque
+        smoothMs: LOCAL_SMOOTH_MS,
+        step: (ctx, w, cmd) => {
+          const s = w.sim;
+          s.x = w.p.x;
+          s.y = w.p.y; // the mirror is the truth for x/y
+          stepPlayer(s, sanitizeInput(cmd), MAIN_WORLD, ctx.dt);
+          w.p.x = s.x;
+          w.p.y = s.y;
+        },
+        adopt: (w) => {
+          // without reseeding these a rollback replays on a stale velocity
+          w.sim.vx = self.vx;
+          w.sim.vy = self.vy;
+          w.sim.onGround = self.onGround;
+          w.sim.prevJump = jumpBySeq.get(input.lastProcessed) ?? false;
+          for (const seq of jumpBySeq.keys()) if (seq < input.lastProcessed) jumpBySeq.delete(seq);
+        },
+      });
+      return true;
+    },
+
+    step(count: number, moveX: -1 | 0 | 1, jump: boolean): void {
+      for (let i = 0; i < count; i++) {
+        input.data.moveX = moveX;
+        input.data.jump = jump;
+        jumpBySeq.set(input.send(), jump);
+      }
+    },
+
+    renderPos(id: string): { x: number; y: number } | undefined {
+      const player = room.state?.players?.get(id) as PlayerState | undefined;
+      if (!player) return undefined;
+      return { x: predict.value(player, 'x'), y: predict.value(player, 'y') };
+    },
+
+    localAnim(): 'idle' | 'run' | 'jump' {
+      return playerAnim(sim ?? IDLE_SIM);
+    },
+
+    localFacing(): 1 | -1 {
+      return sim?.facing ?? 1;
+    },
+  };
+}

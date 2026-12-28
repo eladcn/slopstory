@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Server } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import express from 'express';
+import { PING_INTERVAL_MS, PING_MAX_RETRIES } from '@slopstory/shared';
 import { MapRoom } from './MapRoom';
 
 // ponytail: tsx is the runtime in dev and prod, so the server needs no build step
@@ -13,7 +14,19 @@ const clientDist = path.join(clientRoot, 'dist');
 const indexHtml = path.join(clientDist, 'index.html');
 
 const httpServer = http.createServer();
-const transport = new WebSocketTransport({ server: httpServer });
+const transport = new WebSocketTransport({
+  noServer: true,
+  pingInterval: PING_INTERVAL_MS,
+  pingMaxRetries: PING_MAX_RETRIES,
+});
+
+// The transport claims every upgrade it is handed; on this shared port Vite's dev middleware must keep
+// its two HMR subprotocols. `attachToServer`'s filter is the supported way to leave those alone.
+const isViteHmr = (req: http.IncomingMessage): boolean =>
+  (req.headers['sec-websocket-protocol'] ?? '')
+    .split(',')
+    .some((protocol) => protocol.trim() === 'vite-hmr' || protocol.trim() === 'vite-ping');
+transport.attachToServer(httpServer, { filter: (req) => !isViteHmr(req) });
 
 const server = new Server({
   transport,
@@ -29,8 +42,7 @@ const server = new Server({
         root: clientRoot,
         server: {
           middlewareMode: true,
-          // hmr: false — the Colyseus WS transport owns the shared HTTP server's upgrade event.
-          hmr: false,
+          hmr: { server: httpServer },
         },
         appType: 'spa',
         logLevel: 'warn',

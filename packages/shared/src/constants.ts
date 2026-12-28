@@ -8,4 +8,7 @@ export const PLAYER_H = 48;
 export const RUN_SPEED = 260; // px/s
 export const JUMP_VELOCITY = 640; // px/s, positive = up
 export const GRAVITY = 1800; // px/s^2, screen coords (+y is down)
-export const MAX_INPUT_MSGS_PER_SEC = 40;
+export const REMOTE_LERP_MS = 100; // how far in the past remotes are rendered (1 lerp buffer ≈ 3 server ticks)
+export const LOCAL_SMOOTH_MS = 65; // local prediction's error-correction decay; display-only
+export const PING_INTERVAL_MS = 250; // ws keepalive probe cadence
+export const PING_MAX_RETRIES = 2; // missed probes before the server terminates a client

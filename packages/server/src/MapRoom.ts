@@ -1,7 +1,6 @@
-import { type Client, Room } from '@colyseus/core';
+import { type Client, type StepContext, Room } from '@colyseus/core';
 import {
   MAIN_WORLD,
-  MAX_INPUT_MSGS_PER_SEC,
   TICK_MS,
   playerAnim,
   sanitizeInput,
@@ -9,26 +8,21 @@ import {
   type MoveInput,
   type PlayerSim,
 } from '@slopstory/shared';
-import { MapState, Player } from './state';
-
-interface RateWindow {
-  count: number;
-  windowStart: number;
-}
+import { MapState, MoveInputSchema, Player } from './state';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false };
 
-export class MapRoom extends Room<{ state: MapState }> {
+export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   autoDispose = false;
 
+  inputs = this.defineInput(MoveInputSchema, { bufferMaxSize: 8 });
+
   private sims = new Map<string, PlayerSim>();
-  private lastInputs = new Map<string, MoveInput>();
-  private rates = new Map<string, RateWindow>();
 
   onCreate(): void {
     this.state = new MapState();
-    this.setSimulationInterval(() => this.tick(), TICK_MS);
-    this.onMessage('input', (client, raw) => this.handleInput(client, raw));
+    // 1000 / TICK_MS, not 30: keeps ctx.dt exactly TICK_MS / 1000, the dt the client predicts at.
+    this.setFixedTimestep((ctx) => this.tick(ctx), 1000 / TICK_MS);
   }
 
   onJoin(client: Client): void {
@@ -42,45 +36,38 @@ export class MapRoom extends Room<{ state: MapState }> {
       facing: 1,
       prevJump: false,
     });
-    this.lastInputs.set(client.sessionId, { ...NO_INPUT });
 
     const player = new Player();
     player.x = x;
     player.y = MAIN_WORLD.spawn.y;
+    player.vx = 0;
+    player.vy = 0;
     player.facing = 1;
+    player.onGround = true;
     player.anim = 'idle';
     this.state.players.set(client.sessionId, player);
   }
 
   onLeave(client: Client): void {
     this.sims.delete(client.sessionId);
-    this.lastInputs.delete(client.sessionId);
-    this.rates.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
   }
 
-  private handleInput(client: Client, raw: unknown): void {
-    const now = Date.now();
-    const rate = this.rates.get(client.sessionId) ?? { count: 0, windowStart: now };
-    if (now - rate.windowStart > 1000) {
-      rate.count = 0;
-      rate.windowStart = now;
-    }
-    rate.count++;
-    this.rates.set(client.sessionId, rate);
-    if (rate.count > MAX_INPUT_MSGS_PER_SEC) return; // drop the flood, keep the last accepted input
-    this.lastInputs.set(client.sessionId, sanitizeInput(raw));
-  }
-
-  private tick(): void {
-    const dt = TICK_MS / 1000;
+  private tick(ctx: StepContext): void {
     for (const [sessionId, sim] of this.sims) {
-      stepPlayer(sim, this.lastInputs.get(sessionId) ?? NO_INPUT, MAIN_WORLD, dt);
+      // one input per step; the idle frame stops a frozen tab, bufferMaxSize bounds a flood
+      const frame = this.inputs.get(sessionId)?.next({ idle: NO_INPUT });
+      const input = sanitizeInput(frame);
+      stepPlayer(sim, input, MAIN_WORLD, ctx.dt);
+
       const player = this.state.players.get(sessionId);
       if (!player) continue;
       player.x = sim.x;
       player.y = sim.y;
+      player.vx = sim.vx;
+      player.vy = sim.vy;
       player.facing = sim.facing;
+      player.onGround = sim.onGround;
       player.anim = playerAnim(sim);
     }
   }
