@@ -15,6 +15,8 @@ import {
 export interface MoveInputWire {
   moveX: number;
   jump: boolean;
+  up: boolean;
+  down: boolean;
 }
 
 interface PlayerState {
@@ -33,6 +35,8 @@ const IDLE_SIM: PlayerSim = {
   onGround: true,
   facing: 1,
   prevJump: false,
+  dropThroughLeftMs: 0,
+  climbing: false,
 };
 
 export interface Prediction {
@@ -40,7 +44,7 @@ export interface Prediction {
   input: InputHandle<MoveInputWire>;
   attach(): void;
   attachLocal(): boolean;
-  step(count: number, moveX: -1 | 0 | 1, jump: boolean): void;
+  step(count: number, moveX: -1 | 0 | 1, jump: boolean, down?: boolean, up?: boolean): void;
   setExternalInput(input: MoveInput | null): void;
   externalInput(): MoveInput | undefined;
   renderPos(id: string): { x: number; y: number } | undefined;
@@ -80,6 +84,8 @@ export function createPrediction(room: Room): Prediction {
         onGround: self.onGround,
         facing: 1,
         prevJump: false,
+        dropThroughLeftMs: 0,
+        climbing: false,
       };
       sim = live;
       predict.sim({
@@ -99,6 +105,9 @@ export function createPrediction(room: Room): Prediction {
           w.sim.vx = self.vx;
           w.sim.vy = self.vy;
           w.sim.onGround = self.onGround;
+          // neutral, not carried: the replay re-derives both from the resent inputs each step
+          w.sim.dropThroughLeftMs = 0;
+          w.sim.climbing = false;
           w.sim.prevJump = jumpBySeq.get(input.lastProcessed) ?? false;
           for (const seq of jumpBySeq.keys()) if (seq < input.lastProcessed) jumpBySeq.delete(seq);
         },
@@ -106,10 +115,12 @@ export function createPrediction(room: Room): Prediction {
       return true;
     },
 
-    step(count: number, moveX: -1 | 0 | 1, jump: boolean): void {
+    step(count: number, moveX: -1 | 0 | 1, jump: boolean, down = false, up = false): void {
       for (let i = 0; i < count; i++) {
         input.data.moveX = moveX;
         input.data.jump = jump;
+        input.data.down = down;
+        input.data.up = up;
         jumpBySeq.set(input.send(), jump);
       }
     },

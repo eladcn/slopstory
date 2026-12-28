@@ -19,6 +19,8 @@ Set `PORT=...` to move it.
 
 - `←` `→` or `A` / `D` — run
 - `Space` / `↑` / `W` — jump
+- `↓` / `S` — down: drop through a one-way platform (with jump) and climb down ladders
+- `↑` / `W` also climbs a ladder while overlapping one — jump and up share the vertical key; `Space` alone releases a climb into a jump
 
 ## Commands
 

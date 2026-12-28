@@ -8,8 +8,16 @@ export interface Platform {
   oneWay: boolean;
 }
 
+export interface Ladder {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface World {
   platforms: Platform[];
+  ladders: Ladder[];
   spawn: { x: number; y: number };
   width: number;
   height: number;
@@ -22,6 +30,12 @@ export const MAIN_WORLD: World = {
     { x: 0, y: 640, w: 3840, h: 64, oneWay: false },
     // oneWay is honest: stepPlayer lands only from above (prevFeet <= pl.y), so there is no side collision
     { x: 1216, y: 544, w: 320, h: 12, oneWay: true },
+    // run-under/jump-upon slab: top 96 px off the ground, inside the measured ~103 px jump rise
+    { x: 2048, y: 544, w: 256, h: 12, oneWay: true },
+    // high deck: top 192 px up, beyond jump reach — the ladder below it is the only way up
+    { x: 2688, y: 448, w: 256, h: 12, oneWay: true },
   ],
+  // top == the high deck's top y, bottom == the ground surface: climbing out stands you on the deck
+  ladders: [{ x: 2784, y: 448, w: 32, h: 192 }],
   spawn: { x: 120, y: 640 - PLAYER_H },
 };

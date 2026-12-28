@@ -1,7 +1,10 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 
 /** The only client→server message. The server owns wire shapes; shared has no runtime deps. */
-export const MoveInputSchema = schema({ moveX: t.number(), jump: t.boolean() }, 'MoveInput');
+export const MoveInputSchema = schema(
+  { moveX: t.number(), jump: t.boolean(), up: t.boolean(), down: t.boolean() },
+  'MoveInput',
+);
 export type MoveInputSchema = SchemaType<typeof MoveInputSchema>;
 
 /**
