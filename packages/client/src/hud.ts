@@ -1,0 +1,356 @@
+import { type Room } from '@colyseus/sdk';
+import { MAX_PLAYERS, PLAYER_W, VIEWPORT_H } from '@slopstory/shared';
+
+// Structure, classes and copy come from design/hud/hud.html; every value is a token from design/system/tokens.css.
+
+export type ConnectionState = 'joining' | 'connected' | 'reconnecting' | 'disconnected';
+
+export interface RosterPlayer {
+  id: string;
+  name: string;
+  local: boolean;
+}
+
+export interface NameplatePos {
+  id: string;
+  name: string;
+  local: boolean;
+  worldX: number;
+  worldY: number;
+}
+
+export interface Hud {
+  setConnection(state: ConnectionState): void;
+  setRoster(players: RosterPlayer[]): void;
+  setNameplates(players: NameplatePos[], cameraScrollX: number): void;
+  setSkin(skin: 'day' | 'high-contrast'): void;
+  setOnReconnect(cb: () => void): void;
+  destroy(): void;
+}
+
+const HINT_STORAGE_KEY = 'slopstory.hud.hint';
+const NAMEPLATE_LIFT = 8; // .nameplate sits 8px above the avatar's head, as in the mock
+
+const PILL: Record<ConnectionState, { text: string; cls: string }> = {
+  joining: { text: 'Joining', cls: 'pill--warn' },
+  connected: { text: 'Connected', cls: 'pill--ok' },
+  reconnecting: { text: 'Reconnecting', cls: 'pill--warn' },
+  disconnected: { text: 'Disconnected', cls: 'pill--bad' },
+};
+
+// Screen-local anchoring copied from the mock's <style>; the system classes come from tokens.css.
+const SHEET = `
+  .hud-anchor { position: absolute; z-index: 5; }
+  .hud-map { top: var(--space-4); left: var(--space-4); }
+  .hud-right { top: var(--space-4); right: var(--space-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); }
+  .hud-controls { bottom: var(--space-4); left: var(--space-4); }
+  .hud-me { bottom: var(--space-4); right: var(--space-4); }
+  .hud-callout { bottom: var(--space-12); left: 50%; transform: translateX(-50%); }
+  .hud-map__name { font-size: var(--text-md); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .hud-map__sub { font-size: var(--text-2xs); color: var(--text-muted); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  .roster { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-1); }
+  .roster__row { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .roster__swatch { width: var(--space-3); height: var(--space-3); border: var(--border-1) solid var(--border-ink); }
+  .roster__row--you { color: var(--nameplate-local); }
+  .controls-list { display: flex; flex-direction: column; gap: var(--space-1); }
+  .controls-list li { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary); letter-spacing: var(--tracking-label); text-transform: uppercase; list-style: none; }
+  .controls-list ul { margin: 0; padding: 0; }
+  .callout__url { display: inline-block; margin-top: var(--space-2); padding: 0 var(--space-2); background: var(--surface-sunken); border: var(--border-1) solid var(--border-ink); color: var(--text-primary); font-size: var(--text-sm); }
+  .hud-dialog { text-align: center; min-width: calc(var(--tile) * 12); }
+  .scrim { position: absolute; inset: 0; background: var(--surface-scrim); z-index: 4; }
+`;
+
+const MARKUP = `
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name"></div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--warn"><span class="pill__dot"></span>Joining</span>
+    <div class="panel" role="status" aria-live="polite" aria-label="Players in this map" aria-busy="true">
+      <span class="label visually-hidden">Loading player list</span>
+      <span class="skeleton label" style="display:block;width:88px" aria-hidden="true">&nbsp;</span>
+      <div class="roster">
+        <span class="skeleton roster__row" style="display:block;width:120px;color:transparent" aria-hidden="true">&nbsp;</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-callout panel" role="status" hidden>
+    <div class="hud-map__name" style="font-size:var(--text-sm)">You are the only one here</div>
+    <div style="font-size:var(--text-sm);color:var(--text-secondary);margin-top:var(--space-1)">Open this address in a second tab to bring a friend into the same map.</div>
+    <span class="callout__url"></span>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span></div>
+  </div>
+
+  <div class="scrim" hidden></div>
+
+  <div class="hud-anchor hud-callout panel hud-dialog" role="alertdialog" hidden>
+    <div class="hud-map__name" style="color:var(--state-danger)">Lost connection</div>
+    <div style="font-size:var(--text-sm);color:var(--text-secondary);margin:var(--space-2) 0 var(--space-4)"></div>
+    <button class="button button--primary" type="button">Reconnect</button>
+  </div>
+`;
+
+let dialogSeq = 0;
+
+/** The room surface wireRoom needs, so this module stays free of Phaser and of the SDK at runtime. */
+interface WireRoom {
+  sessionId: string;
+  state?: {
+    players?: {
+      has(id: string): boolean;
+      forEach(cb: (player: { name: string }, id: string) => void): void;
+    };
+  };
+  onStateChange: { (cb: () => void): void; remove(cb: () => void): void };
+  onDrop: { (cb: (code: number) => void): void; remove(cb: (code: number) => void): void };
+  onReconnect: { (cb: () => void): void; remove(cb: () => void): void };
+  onLeave: { (cb: (code: number) => void): void; remove(cb: (code: number) => void): void };
+}
+
+export function createHud(root: HTMLElement, opts: { mapName: string; url: string }): Hud {
+  const doc = root.ownerDocument;
+  const win = doc.defaultView;
+  root.classList.add('stage');
+
+  if (!doc.getElementById('slop-hud-style')) {
+    const style = doc.createElement('style');
+    style.id = 'slop-hud-style';
+    style.textContent = SHEET;
+    doc.head.append(style);
+  }
+
+  const tpl = doc.createElement('template');
+  tpl.innerHTML = MARKUP;
+  const added = [...tpl.content.children];
+  for (const node of added) root.append(node);
+
+  const q = <T extends HTMLElement>(selector: string): T => {
+    const el = root.querySelector<T>(selector);
+    if (!el) throw new Error(`HUD markup is missing ${selector}`);
+    return el;
+  };
+
+  const mapName = q<HTMLElement>('.hud-map .hud-map__name');
+  mapName.textContent = opts.mapName;
+
+  const pill = q<HTMLElement>('.pill');
+  const pillDot = q<HTMLElement>('.pill .pill__dot');
+  const rosterPanel = q<HTMLElement>('.hud-right .panel');
+  const rosterLabel = q<HTMLElement>('.hud-right .label:not(.skeleton)');
+  const roster = q<HTMLElement>('.roster');
+  const hint = q<HTMLElement>('.hud-controls');
+  const callout = q<HTMLElement>('.hud-callout[role="status"]');
+  const calloutUrl = q<HTMLElement>('.callout__url');
+  calloutUrl.textContent = opts.url;
+  const meRow = q<HTMLElement>('.hud-me .roster__row');
+  const scrim = q<HTMLElement>('.scrim');
+  const dialog = q<HTMLElement>('[role="alertdialog"]');
+  const dialogTitle = q<HTMLElement>('[role="alertdialog"] .hud-map__name');
+  const dialogBody = dialog.querySelector<HTMLElement>('div:not(.hud-map__name)')!;
+  const reconnect = q<HTMLButtonElement>('[role="alertdialog"] button');
+
+  const ids = `slop-lost-${++dialogSeq}`;
+  dialogTitle.id = `${ids}-title`;
+  dialogBody.id = `${ids}-body`;
+  dialog.setAttribute('aria-labelledby', dialogTitle.id);
+  dialog.setAttribute('aria-describedby', dialogBody.id);
+  dialogBody.textContent = `Your character has been left in ${opts.mapName}. Reconnect to carry on where you stopped.`;
+
+  let connection: ConnectionState = 'joining';
+  let rosterKey: string | undefined; // undefined until the first snapshot lands, so an empty roster still renders
+  let rosterCount = -1; // -1 while the roster is still a skeleton
+  let calloutDismissed = false;
+  let hintHidden = false;
+  let onReconnect: (() => void) | undefined;
+  const plates = new Map<string, HTMLElement>();
+
+  try {
+    hintHidden = win?.localStorage.getItem(HINT_STORAGE_KEY) === 'hidden';
+  } catch {
+    hintHidden = false; // a locked-down browser still gets the HUD
+  }
+  hint.hidden = hintHidden;
+
+  function row(player: RosterPlayer): HTMLElement {
+    const el = doc.createElement('span');
+    el.className = player.local ? 'roster__row roster__row--you' : 'roster__row';
+    const swatch = doc.createElement('span');
+    swatch.className = 'roster__swatch';
+    swatch.style.background = `var(--avatar-${player.local ? 'local' : 'remote'})`;
+    el.append(swatch, doc.createTextNode(player.local ? `${player.name} · You` : player.name));
+    return el;
+  }
+
+  function renderCallout(): void {
+    callout.hidden = rosterCount !== 1 || calloutDismissed || connection === 'disconnected';
+  }
+
+  function setConnection(state: ConnectionState): void {
+    connection = state;
+    pill.className = `pill ${PILL[state].cls}`;
+    pill.replaceChildren(pillDot, doc.createTextNode(PILL[state].text));
+    const down = state === 'disconnected';
+    scrim.hidden = !down;
+    dialog.hidden = !down;
+    rosterPanel.hidden = down;
+    renderCallout();
+    if (down) reconnect.focus();
+  }
+
+  function setRoster(players: RosterPlayer[]): void {
+    const key = players.map((p) => `${p.id}:${p.name}:${p.local}`).join('|');
+    if (key === rosterKey) return; // the live region speaks once per real change, never per frame
+    rosterKey = key;
+    rosterCount = players.length;
+    rosterPanel.removeAttribute('aria-busy');
+    rosterLabel.classList.remove('visually-hidden');
+    rosterLabel.textContent = `Players ${players.length}/${MAX_PLAYERS}`;
+    rosterPanel.querySelector('.skeleton.label')?.remove();
+    roster.replaceChildren(...players.map(row));
+    if (players.length > 1) calloutDismissed = false;
+    renderCallout();
+
+    const me = players.find((p) => p.local);
+    if (me) {
+      const swatch = doc.createElement('span');
+      swatch.className = 'roster__swatch';
+      swatch.style.background = 'var(--avatar-local)';
+      meRow.replaceChildren(swatch, doc.createTextNode(me.name));
+    }
+  }
+
+  function setNameplates(players: NameplatePos[], cameraScrollX: number): void {
+    const live = new Set<string>();
+    for (const player of players) {
+      live.add(player.id);
+      let el = plates.get(player.id);
+      if (!el) {
+        el = doc.createElement('span');
+        plates.set(player.id, el);
+        root.append(el);
+      }
+      el.className = player.local ? 'nameplate nameplate--local' : 'nameplate nameplate--remote';
+      el.textContent = player.local ? `You · ${player.name}` : player.name;
+      el.style.left = `${player.worldX + PLAYER_W / 2 - cameraScrollX}px`;
+      el.style.bottom = `${VIEWPORT_H - player.worldY + NAMEPLATE_LIFT}px`;
+    }
+    for (const [id, el] of plates) {
+      if (live.has(id)) continue;
+      el.remove();
+      plates.delete(id);
+    }
+  }
+
+  function setSkin(skin: 'day' | 'high-contrast'): void {
+    root.dataset.skin = skin;
+  }
+
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.code === 'KeyH') {
+      hintHidden = !hintHidden;
+      hint.hidden = hintHidden;
+      try {
+        win?.localStorage.setItem(HINT_STORAGE_KEY, hintHidden ? 'hidden' : 'shown');
+      } catch {
+        // storage is a nicety here, never a dependency of playing
+      }
+      return;
+    }
+    if (event.code === 'Escape') {
+      if (dialog.hidden && !callout.hidden) {
+        calloutDismissed = true;
+        renderCallout();
+      }
+      return;
+    }
+    if (event.code === 'Tab' && !dialog.hidden) {
+      event.preventDefault(); // trapped: the dialog is the only thing left to reach
+      reconnect.focus();
+    }
+  }
+
+  function onContrast(event: MediaQueryListEvent): void {
+    setSkin(event.matches ? 'high-contrast' : 'day');
+  }
+
+  const contrast = win?.matchMedia?.('(prefers-contrast: more)');
+  if (contrast) {
+    if (contrast.matches) setSkin('high-contrast');
+    contrast.addEventListener?.('change', onContrast);
+  }
+  doc.addEventListener('keydown', onKeydown);
+  reconnect.addEventListener('click', () => onReconnect?.());
+
+  return {
+    setConnection,
+    setRoster,
+    setNameplates,
+    setSkin,
+    setOnReconnect(cb: () => void): void {
+      onReconnect = cb;
+    },
+    destroy(): void {
+      doc.removeEventListener('keydown', onKeydown);
+      contrast?.removeEventListener?.('change', onContrast);
+      for (const el of plates.values()) el.remove();
+      plates.clear();
+      for (const el of added) el.remove();
+    },
+  };
+}
+
+/** Maps the room's lifecycle onto the HUD. Returns a function that drops every listener it added. */
+export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
+  const target = room as WireRoom;
+  let joining = true;
+
+  const onStateChange = (): void => {
+    const players = target.state?.players;
+    if (!players) return; // state is undefined for a moment after join
+    const roster: RosterPlayer[] = [];
+    players.forEach((player, id) =>
+      roster.push({ id, name: player.name, local: id === target.sessionId }),
+    );
+    hud.setRoster(roster);
+    if (joining && players.has(target.sessionId)) {
+      joining = false;
+      hud.setConnection('connected');
+    }
+  };
+  const onDrop = (): void => hud.setConnection('reconnecting');
+  const onReconnect = (): void => hud.setConnection('connected');
+  const onLeave = (): void => hud.setConnection('disconnected');
+
+  target.onStateChange(onStateChange);
+  target.onDrop(onDrop);
+  target.onReconnect(onReconnect);
+  target.onLeave(onLeave);
+  onStateChange(); // the snapshot may already be here — a state message only comes when something changes
+
+  return () => {
+    target.onStateChange.remove(onStateChange);
+    target.onDrop.remove(onDrop);
+    target.onReconnect.remove(onReconnect);
+    target.onLeave.remove(onLeave);
+  };
+}

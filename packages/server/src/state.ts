@@ -20,6 +20,7 @@ export const Player = schema(
     facing: t.number(),
     onGround: t.boolean(),
     anim: t.string(),
+    name: t.string(),
   },
   'Player',
 );
