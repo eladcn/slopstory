@@ -39,6 +39,9 @@ const IDLE_SIM: PlayerSim = {
   climbing: false,
 };
 
+/** The decoded players map, taken off the SDK's own room state type. */
+type PlayersMap = NonNullable<Room['state']>['players'];
+
 export interface Prediction {
   predict: Predict;
   input: InputHandle<MoveInputWire>;
@@ -47,6 +50,7 @@ export interface Prediction {
   step(count: number, moveX: -1 | 0 | 1, jump: boolean, down?: boolean, up?: boolean): void;
   setExternalInput(input: MoveInput | null): void;
   externalInput(): MoveInput | undefined;
+  players(): PlayersMap | undefined;
   renderPos(id: string): { x: number; y: number } | undefined;
   localAnim(): 'idle' | 'run' | 'jump';
   localFacing(): 1 | -1;
@@ -131,6 +135,10 @@ export function createPrediction(room: Room): Prediction {
 
     externalInput(): MoveInput | undefined {
       return external ?? undefined;
+    },
+
+    players(): PlayersMap | undefined {
+      return room.state?.players;
     },
 
     renderPos(id: string): { x: number; y: number } | undefined {
