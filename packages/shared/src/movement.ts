@@ -105,8 +105,12 @@ export function stepPlayer(p: PlayerSim, input: MoveInput, world: World, dt: num
   p.prevJump = input.jump;
 }
 
-export function playerAnim(p: PlayerSim): 'idle' | 'run' | 'jump' {
+export function playerAnim(p: PlayerSim): 'idle' | 'run' | 'jump' | 'climb' {
+  if (p.climbing) return 'climb'; // a climb is airborne — checked first or it reads as jump
   if (!p.onGround) return 'jump';
   if (Math.abs(p.vx) > 0) return 'run';
   return 'idle';
 }
+
+/** The one wire vocabulary of avatar animations; the client derives its texture keys from it. */
+export type PlayerAnim = ReturnType<typeof playerAnim>;

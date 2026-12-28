@@ -456,6 +456,36 @@ describe('playerAnim', () => {
     expect(playerAnim({ ...sim(), vx: RUN_SPEED })).toBe('run');
     expect(playerAnim({ ...sim(), onGround: false })).toBe('jump');
   });
+
+  it('reads climb through the climb: grab, sustained mid-climb, and idle at the deck exit', () => {
+    const p = sim(LADDER_X, GROUND_Y);
+    stepPlayer(p, UP, MAIN_WORLD, dt); // the grab step
+    expect(p.climbing).toBe(true);
+    expect(playerAnim(p)).toBe('climb');
+    for (let i = 0; i < 8; i++) {
+      stepPlayer(p, UP, MAIN_WORLD, dt);
+      expect(p.climbing).toBe(true); // airborne the whole time…
+      expect(p.onGround).toBe(false); // …so only the climbing check can keep this off 'jump'
+      expect(playerAnim(p)).toBe('climb');
+    }
+    let steps = 0;
+    while (!p.onGround && steps < Math.round(30 / dt)) {
+      stepPlayer(p, UP, MAIN_WORLD, dt);
+      steps++;
+    }
+    expect(p.y).toBe(DECK_Y); // stood on the deck: back to idle
+    expect(playerAnim(p)).toBe('idle');
+  });
+
+  it('reads jump when a climb is released with jump', () => {
+    const p = sim(LADDER_X, GROUND_Y);
+    simulate(p, UP, 0.3); // mid-climb
+    expect(playerAnim(p)).toBe('climb');
+    stepPlayer(p, { moveX: 0, jump: true, up: false, down: false }, MAIN_WORLD, dt);
+    expect(p.climbing).toBe(false);
+    expect(p.onGround).toBe(false);
+    expect(playerAnim(p)).toBe('jump');
+  });
 });
 
 describe('sanitizeInput', () => {

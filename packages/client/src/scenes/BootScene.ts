@@ -74,6 +74,15 @@ export class BootScene extends Phaser.Scene {
         g.fillRect(2, PLAYER_H - 6, PLAYER_W - 4, 6); // tucked legs
       });
       g.generateTexture(`avatar-jump-${identity}`, PLAYER_W, PLAYER_H);
+
+      // a climber is airborne too, so the pose has to separate it from the jump rect
+      body(fill, 6, () => {
+        g.fillStyle(ink);
+        g.fillRect(PLAYER_W - 6, 0, 6, 6); // leading hand reaching for the rail
+        g.fillRect(0, 2, 6, 6); // trailing hand gripping the other rail
+        g.fillRect(2, PLAYER_H - 8, PLAYER_W - 4, 4); // both feet braced on a rung
+      });
+      g.generateTexture(`avatar-climb-${identity}`, PLAYER_W, PLAYER_H);
     }
 
     g.destroy();
