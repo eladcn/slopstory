@@ -8,6 +8,7 @@ otherwise draws these itself.
 | --- | --- |
 | `system/` | The style guide and design system: `tokens.css` (palette, tile and sprite size, type, spacing, shape, elevation) and `components.html` (every core component, every state). Every value a screen uses is named here. |
 | `hud/` | Step 1's playing screen: the HUD at 1280 wide, all six states, with the flow, the exact copy and the accessibility notes. |
+| `combat/` | The same screen with combat on it (step 2): the mob and its HP read, the player's HP and EXP meters, hit/kill floats, level-up, death and respawn — ten states at 1280 wide, plus `mob-anatomy.html`, the mob's 16x16 source grid and bar anatomy. |
 
 Rules for anyone adding to this folder:
 

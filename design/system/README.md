@@ -26,6 +26,8 @@ with image-rendering".)
 | `--stage-w` × `--stage-h` | 1280 × 704px | the viewport: **40 × 22 tiles** exactly |
 | `--avatar-w` × `--avatar-h` | 24 × 48px | placeholder avatar and future hero sprite (12 × 24 src) — 0.75 × 1.5 tiles |
 | `--avatar-outline` | 2px | ink outline around any avatar |
+| `--mob-w` × `--mob-h` | 32 × 32px | the mob **as drawn**: one tile (16 × 16 src px). The simulated box stays 24 × 48 — the art overhangs it 4px a side, feet on the baseline, so a hitbox is never an art decision (`design/combat/`) |
+| `--meter-h` / `--meter-h-sm` | 12 / 8px | a meter in a panel / a meter floating over a mob |
 | `--platform-h` | 12px | one-way platform visual (8px grass lip + 4px loam) |
 | `--ladder-w` | 32px | one tile wide; 4px rails, 4px rungs on an 8px gap |
 | `--icon-sm/md/lg` | 16 / 24 / 32px | 8 / 12 / 16 src px |
@@ -66,10 +68,21 @@ on the sky measures under 3:1 and disappears.
 `--skeleton` #3A2E57, `--skeleton-hi` #4B3D70.
 
 **Player identity:** `--avatar-local` #FFE07A (you, gold), `--avatar-remote` #B7A6FF (anyone
-else, lilac). The rule is that the same colour identifies a player everywhere — avatar fill,
+else, lilac), `--avatar-dead` #6B6480 (your own body while dead — identity colour drained, outline
+kept). The rule is that the same colour identifies a player everywhere — avatar fill,
 nameplate text, roster swatch — so a second player is legible as *who* before it is legible as
 *what* (per-player colour linking in shared-screen side-scrollers: Korean game-UI conventions
 roundup, promptdict/게임 UI 문법).
+
+**Mob identity** (added with `design/combat/`): `--mob-body` #2F8C8C, `--mob-body-dark` #1F5F60
+(underside — interior shading only, never the edge), `--mob-accent` #8FE0E0 (spikes, and the mob's
+name in the HUD), `--mob-eye` #FFF7E8. The mob is deliberately the one cool hue in a warm-green
+world: gold and lilac already mean "player", and grass, loam, stone and ladder wood all mean
+"scenery". Like the avatars, its bare fill is not legible on the world (1.6:1 on grass, ~1.0:1 on
+hill, stone and wood) and the 2px ink outline is what carries it — no mob ships without one.
+
+`--meter-hp-low` is `--state-danger` by reference: a nearly-empty HP bar is the same red as a
+failure, and the label changes to `HP · LOW` in words so the hue is never the only signal.
 
 **Measured contrast (WCAG AA needs 4.5:1 text, 3:1 for meaningful graphics — SC 1.4.11):**
 
@@ -86,6 +99,13 @@ roundup, promptdict/게임 UI 문법).
 | `--border-ink` outline vs sky / vs grass | 8.2:1 / 7.4:1 |
 | bare `--avatar-local` fill vs grass (no outline) | 1.9:1 — why the outline is mandatory |
 | bare `--avatar-remote` fill vs sky (no outline) | 1.1:1 |
+| `--border-ink` outline vs `--mob-body` | 4.6:1 |
+| bare `--mob-body` vs grass / sky / hill · stone · wood | 1.6:1 / 1.8:1 / ~1.0:1 — the mob needs the outline too |
+| `--mob-accent` on `--surface-panel` | 10.0:1 |
+| `--mob-eye` on `--mob-body` | 3.8:1 |
+| `--meter-hp` / `--meter-xp` fill on `--meter-track` | 5.0:1 / 11.0:1 |
+| `--text-primary` meter value over `--meter-xp` (ink halo) | 11.0:1 — cream on gold alone is 1.6:1 |
+| `--border-ink` vs `--avatar-dead` | 3.3:1 |
 
 ## 3. Typography
 
@@ -119,7 +139,11 @@ rounded corners. Icons are never the only carrier of meaning — the label sits 
 Animation: steps, not eases. `--skeleton` pulses in `steps(2,end)` over 1.2s and stops flat
 under `prefers-reduced-motion: reduce`. Nothing else in Step 1's UI moves; there is no reason
 for a HUD element to animate during the two-tab smoothness check, where the only motion a
-player should see is the characters'.
+player should see is the characters'. Step 2 adds exactly two more motions, both `steps()` and
+both with a reduced-motion substitution drawn in `design/combat/`: `.float` rises 32px in
+`steps(6,end)` over 900ms and stops in place instead, and `.mob--hit` brightens the sprite for one
+server tick and becomes a cream outline instead. Nothing in the system pulses, throbs or loops
+except the skeleton.
 
 ## 5. HUD look
 
@@ -135,10 +159,14 @@ Five elements, one language (full spec and states in `design/hud/README.md`):
 4. **Controls hint** — bottom-left `panel`: `label` "Controls" then `--text-xs` rows of
    `.kbd` chips + verb. Hidden with <kbd>H</kbd>, and its hidden state persists.
 5. **You chip** — bottom-right `panel`: "You" + your swatch and name, so identity never
-   depends on remembering which square was yours.
+   depends on remembering which square was yours. From step 2 it grows into the **status
+   strip** (same anchor) with `Lv`, an HP meter and an EXP meter; the combat design adds a
+   sixth element, the **engaged-mob chip** top-centre. Both are specified in
+   `design/combat/README.md`.
 
 Corner offsets are `--space-4` (16px) from the stage edge; nothing overlaps another element or
-a character at spawn; dialogs are `--space-12` above the bottom edge, centred.
+a character at spawn; dialogs are `--space-12` above the bottom edge, centred — raised to
+`--space-16` once the status strip exists, so a transient callout can never touch it.
 
 ## 6. Skins
 
@@ -163,6 +191,13 @@ ahead of their first use, so later steps do not invent values: the three `--mete
 `.meter` (first used in Step 2 — HP/EXP — and not shown on the Step-1 HUD at all), the
 `data-skin="dusk"` set, and `.button--primary` / `--danger`.
 
+**Added with `design/combat/` (step 2), all additive:** the four `--mob-*` roles, `--avatar-dead`,
+`--meter-hp-low`, `--mob-w`/`--mob-h`, `--meter-h`/`--meter-h-sm`, and the components
+`.meter--sm`, `.meter__fill--hp-low`, `.mob`, `.mob--hit`, `.mob__bar`, `.float` (+
+`--damage`/`--exp`/`--kill`) and `.announce` (+ `__title`/`__body`). One step-1 rule was corrected:
+`.meter__value` now carries an eight-way ink halo, because a meter's number has to stay readable over
+the fill as well as the track (cream on gold is 1.6:1). No step-1 token was renamed or repurposed.
+
 Two things the system does not have yet, both listed so nobody improvises them in a screen:
 
 - a pixel display font and an icon set (§3, §4);
@@ -171,8 +206,10 @@ Two things the system does not have yet, both listed so nobody improvises them i
 
 ## Out of scope
 
-Anything PRD #1 puts out of scope: monsters, HP/EXP/levels, loot, inventory, currency, shops,
+Anything PRD #1 puts out of scope at the time of drawing: loot, inventory, currency, shops,
 NPC dialogue, quests, jobs, skills, chat, parties, menus beyond the reconnect dialog, title
 screen, settings, mobile layouts, sound, and all real world art (it ships with the feature that
-needs it, per the team brief). Character names in the mocks ("Pip", "Jo") and the map name
-("Fernhollow Glade") are original placeholders, not Nexon-derived names.
+needs it, per the team brief). Monsters, HP, EXP and levels were listed here too; step 2 has since
+drawn them, in `design/combat/` — this file still does not specify them, it only holds the tokens
+they are drawn from. Character names in the mocks ("Pip", "Jo"), the map name ("Fernhollow Glade")
+and the mob kind ("Bramblet") are original placeholders, not Nexon-derived names.

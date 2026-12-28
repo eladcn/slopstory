@@ -19,6 +19,14 @@
   --avatar-w: 24px;        /* placeholder avatar / hero sprite: 12 x 24 source px */
   --avatar-h: 48px;        /* 0.75 tile wide, 1.5 tiles tall */
   --avatar-outline: 2px;   /* ink outline — carries the avatar over any world colour */
+  --mob-w: 32px;           /* mob sprite as DRAWN: 1 tile (16 src px). The simulated
+                            * box stays 24 x 48 (PLAYER_W/H in packages/shared): the
+                            * art overhangs the box 4px each side with its feet on the
+                            * box baseline, so the hitbox is not an art decision. */
+  --mob-h: 32px;
+  --meter-h: var(--space-3);  /* 12px — the meter's default thickness */
+  --meter-h-sm: 8px;          /* 4 src px — a meter floating in the world, where it
+                               * must be smaller than the thing it labels */
   --platform-h: 12px;      /* one-way platform visual: 8px grass lip + 4px loam */
   --ladder-w: 32px;        /* one tile wide */
   --ladder-rail: 4px;
@@ -109,6 +117,10 @@
   --state-focus: #8FE8FF;      /* focus ring, always paired with an ink ring */
   --meter-track: #171029;
   --meter-hp: #E4573D;         /* used from step 2; defined here so bars look alike */
+  --meter-hp-low: var(--state-danger); /* the fill when HP is at or under HP_LOW_FRACTION:
+                                * the same red as a failure, on purpose. Never the only
+                                * signal: the label changes to "HP · LOW" and the number
+                                * still prints (WCAG 1.4.1 Use of Color) */
   --meter-mp: #4FA3E8;
   --meter-xp: #F2C14E;
   --skeleton: #3A2E57;
@@ -117,8 +129,21 @@
   /* ---- player identity: local vs remote must be told apart at a glance ---- */
   --avatar-local: #FFE07A;
   --avatar-remote: #B7A6FF;
+  --avatar-dead: #6B6480;    /* the local body while dead: drained of identity colour,
+                              * never pure grey-out — ink vs this fill is 3.3:1 so the
+                              * mandatory outline still carries the silhouette */
   --nameplate-local: var(--accent-gold);
   --nameplate-remote: var(--avatar-remote);
+
+  /* ---- mob identity: the mob is neither you nor a player, so it is the one cool
+   * hue in a warm-green world. Original creature ("Bramblet"), our own colours.
+   * The bare fill is NOT legible on the world (1.6:1 on grass, ~1.0:1 on hill,
+   * stone and ladder wood) — the mandatory ink outline is what carries it, at
+   * 4.6:1 against the body and 7.4:1 against grass. Same rule as the avatars. ---- */
+  --mob-body: #2F8C8C;
+  --mob-body-dark: #1F5F60;  /* underside / back rows: interior shading only, never the edge */
+  --mob-accent: #8FE0E0;     /* eyes, ridge: 10.0:1 on panel, 8.9:1 on the scrim over sky */
+  --mob-eye: #FFF7E8;        /* 3.8:1 on --mob-body */
 
   color-scheme: dark;
 }
@@ -276,17 +301,23 @@ canvas,
 
 /* ---- meter: defined in the system now so every bar in later steps matches.
  * Step 1 has no HP or EXP (PRD #1 out of scope) — it appears in the style guide
- * only, and the HUD mocks do not show it. ---- */
+ * only, and the HUD mocks do not show it. First used by design/combat/. ---- */
 .meter {
   position: relative;
-  height: var(--space-3);
+  height: var(--meter-h);
   background: var(--meter-track);
   border: var(--border-1) solid var(--border-ink);
   box-shadow: var(--elevation-inset);
 }
 
+/* The world-space variant: a meter floating over a mob. Thinner than a panel
+ * meter and it never prints a number — the number lives in the HUD chip, so the
+ * bar over a body stays a shape and does not compete with a nameplate. */
+.meter--sm { height: var(--meter-h-sm); box-shadow: none; }
+
 .meter__fill { height: 100%; }
 .meter__fill--hp { background: var(--meter-hp); }
+.meter__fill--hp-low { background: var(--meter-hp-low); }
 .meter__fill--mp { background: var(--meter-mp); }
 .meter__fill--xp { background: var(--meter-xp); }
 .meter__value {
@@ -297,7 +328,136 @@ canvas,
   justify-content: center;
   font-size: var(--text-2xs);
   color: var(--text-primary);
-  text-shadow: 1px 1px 0 var(--border-ink);
+  /* An ink halo, not a drop shadow: the number prints over the fill as well as the
+   * track, and cream on --meter-xp is 1.6:1. Eight ink offsets around every glyph is
+   * the same trick the avatar outline uses — ink (10.9:1 against gold) carries the
+   * fill over any colour it lands on. */
+  text-shadow:
+    1px 0 0 var(--border-ink), -1px 0 0 var(--border-ink),
+    0 1px 0 var(--border-ink), 0 -1px 0 var(--border-ink),
+    1px 1px 0 var(--border-ink), -1px 1px 0 var(--border-ink),
+    1px -1px 0 var(--border-ink), -1px -1px 0 var(--border-ink);
+}
+
+/* ---- mob: the step-2 creature. design/combat/mob-anatomy.html holds its 16 x 16
+ * source grid and is the specification; this class is that grid expressed as a
+ * gradient stack (one layer per run of same-coloured source pixels), so the sheet
+ * and the class cannot drift. The 1px ink ring is part of the bitmap -- the outer
+ * source-pixel ring is --border-ink -- so there is no CSS border to nudge it, and
+ * positions are measured from the box edge by background-origin. ---- */
+.mob {
+  position: absolute;
+  width: var(--mob-w);
+  height: var(--mob-h);
+  background-origin: border-box;
+  background:
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 2px / 28px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 4px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-accent), var(--mob-accent)) 6px 4px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 10px 4px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-accent), var(--mob-accent)) 14px 4px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 18px 4px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-accent), var(--mob-accent)) 22px 4px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 26px 4px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 6px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-accent), var(--mob-accent)) 6px 6px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 10px 6px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-accent), var(--mob-accent)) 14px 6px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 18px 6px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-accent), var(--mob-accent)) 22px 6px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 26px 6px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 8px / 28px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 10px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-eye), var(--mob-eye)) 6px 10px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 10px 10px / 12px 2px no-repeat,
+    linear-gradient(var(--mob-eye), var(--mob-eye)) 22px 10px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 26px 10px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 12px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-eye), var(--mob-eye)) 6px 12px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 10px 12px / 12px 2px no-repeat,
+    linear-gradient(var(--mob-eye), var(--mob-eye)) 22px 12px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 26px 12px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 14px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-eye), var(--mob-eye)) 6px 14px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 10px 14px / 12px 2px no-repeat,
+    linear-gradient(var(--mob-eye), var(--mob-eye)) 22px 14px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 26px 14px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 16px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-eye), var(--mob-eye)) 6px 16px / 2px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 10px 16px / 12px 2px no-repeat,
+    linear-gradient(var(--mob-eye), var(--mob-eye)) 24px 16px / 2px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 26px 16px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 18px / 28px 6px no-repeat,
+    linear-gradient(var(--mob-body-dark), var(--mob-body-dark)) 2px 24px / 28px 4px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 2px 28px / 4px 2px no-repeat,
+    linear-gradient(var(--mob-body-dark), var(--mob-body-dark)) 6px 28px / 6px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 12px 28px / 8px 2px no-repeat,
+    linear-gradient(var(--mob-body-dark), var(--mob-body-dark)) 20px 28px / 6px 2px no-repeat,
+    linear-gradient(var(--mob-body), var(--mob-body)) 26px 28px / 4px 2px no-repeat,
+    var(--border-ink);
+  background-origin: border-box;
+}
+
+.mob--hit { filter: brightness(1.9); }
+
+.mob__bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + var(--space-1));
+  transform: translateX(-50%);
+  width: var(--avatar-w);   /* the sim box, so a bar never reads wider than the body */
+}
+
+/* ---- float: transient world-space feedback (damage, "+EXP", a mob's name on
+ * first hit). It is decoration for sighted players: the same fact is spoken by
+ * the HUD's live region, so every float is aria-hidden. ---- */
+.float {
+  position: absolute;
+  padding: 0 var(--space-2);
+  background: var(--surface-scrim);
+  border: var(--border-1) solid var(--border-ink);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-label);
+  white-space: nowrap;
+  animation: float-rise 900ms steps(6, end) both;
+}
+
+.float--damage { color: var(--text-primary); }
+.float--kill { color: var(--accent-gold); }
+.float--exp { color: var(--accent-gold); }
+
+@keyframes float-rise {
+  from { transform: translate(-50%, 0); }
+  to { transform: translate(-50%, calc(-1 * var(--space-8))); }
+}
+
+/* ---- announce: the transient centred banner for a change worth interrupting for
+ * (level-up now; quest and loot later). It never takes focus and never holds a
+ * control — the player is mid-fight. ---- */
+.announce {
+  background: var(--surface-panel);
+  border: var(--border-1) solid var(--border-ink);
+  box-shadow: var(--elevation-panel), var(--bevel);
+  padding: var(--space-3) var(--space-6);
+  text-align: center;
+}
+
+.announce__title {
+  font-size: var(--text-lg);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--accent-gold);
+}
+
+.announce__body {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  margin-top: var(--space-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .float { animation: none; }
+  .mob--hit { filter: none; outline: var(--border-1) solid var(--text-primary); outline-offset: 0; }
 }
 
 /* ---- button ---- */
