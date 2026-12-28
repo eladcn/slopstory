@@ -9,6 +9,7 @@ import {
 } from '@slopstory/shared';
 import Phaser from 'phaser';
 import { installDevtools } from '../devtools';
+import { token, tokenColor } from '../tokens';
 
 interface NetPlayer {
   x: number;
@@ -73,18 +74,15 @@ export class GameScene extends Phaser.Scene {
     const live = new Set<string>();
     room.state.players.forEach((player: NetPlayer, key: string) => {
       live.add(key);
+      const texture = `avatar-${player.anim}-${key === room.sessionId ? 'local' : 'remote'}`;
       let sprite = this.sprites.get(key);
       if (!sprite) {
-        sprite = this.add.sprite(
-          player.x + PLAYER_W / 2,
-          player.y + PLAYER_H / 2,
-          'avatar-' + player.anim,
-        );
+        sprite = this.add.sprite(player.x + PLAYER_W / 2, player.y + PLAYER_H / 2, texture);
         this.sprites.set(key, sprite);
         if (key === room.sessionId) this.cameras.main.startFollow(sprite, true);
       }
       sprite.setPosition(player.x + PLAYER_W / 2, player.y + PLAYER_H / 2);
-      sprite.setTexture('avatar-' + player.anim);
+      sprite.setTexture(texture);
       sprite.setFlipX(player.facing < 0);
     });
 
@@ -97,13 +95,20 @@ export class GameScene extends Phaser.Scene {
 
   private showDisconnect(): void {
     this.cameras.main.stopFollow();
-    this.add
+    const text = this.add
       .text(VIEWPORT_W / 2, VIEWPORT_H / 2, 'Disconnected — click to retry', {
-        color: '#ffffff',
+        color: token('--text-primary'),
         fontSize: '32px',
       })
       .setOrigin(0.5)
       .setDepth(10);
+    const pad = Number.parseInt(token('--space-6'), 10);
+    const bounds = text.getBounds();
+    this.add
+      .graphics()
+      .setDepth(9)
+      .fillStyle(tokenColor('--surface-panel'))
+      .fillRect(bounds.x - pad, bounds.y - pad, bounds.width + pad * 2, bounds.height + pad * 2);
     this.input.once('pointerdown', () => location.reload());
   }
 }
