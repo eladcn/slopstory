@@ -58,6 +58,11 @@
   <div class="swatch"><div class="swatch__chip" style="background:var(--state-danger);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">danger</div><div class="swatch__hex">#FF6B5A · 5.4:1</div></div>
   <div class="swatch"><div class="swatch__chip" style="background:var(--state-focus);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">focus</div><div class="swatch__hex">#8FE8FF · 10.9:1 on panel</div></div>
   <div class="swatch"><div class="swatch__chip" style="background:var(--avatar-local)"></div><div class="swatch__name">you</div><div class="swatch__hex">--avatar-local #FFE07A</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--avatar-dead)"></div><div class="swatch__name">dead</div><div class="swatch__hex">--avatar-dead #6B6480</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--mob-body)"></div><div class="swatch__name">mob body</div><div class="swatch__hex">--mob-body #2F8C8C</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--mob-body-dark)"></div><div class="swatch__name">mob underside</div><div class="swatch__hex">--mob-body-dark #1F5F60</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--mob-accent)"></div><div class="swatch__name">mob spikes</div><div class="swatch__hex">--mob-accent #8FE0E0 · 10.0:1 on panel</div></div>
+  <div class="swatch"><div class="swatch__chip" style="background:var(--meter-hp-low);font-size:var(--text-2xs);padding:var(--space-1)">Aa</div><div class="swatch__name">hp low</div><div class="swatch__hex">--meter-hp-low #FF6B5A · 5.4:1</div></div>
   <div class="swatch"><div class="swatch__chip" style="background:var(--avatar-remote)"></div><div class="swatch__name">other</div><div class="swatch__hex">--avatar-remote #B7A6FF</div></div>
 </div>
 <p class="note">Sky and cloud are the only colours a UI element never sits on directly — every HUD element is drawn on an ink scrim or panel, because a flat fill on sky measures under 3:1 (see design/hud/README.md, Accessibility).</p>
@@ -112,14 +117,16 @@
 </div>
 <p class="note">Colour is never the only signal: the words differ ("Reconnecting" vs "Disconnected") and the dot appears beside them.</p>
 
-<h2>8. Meters (defined now; first used in step 2 — not shown on the step-1 HUD)</h2>
+<h2>8. Meters (first used by <code>design/combat/</code> — not shown on the step-1 HUD)</h2>
 <div class="row">
   <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--hp" style="width:72%"></div><span class="meter__value">36 / 50</span></div><div class="label">hp · 72%</div></div>
   <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--mp" style="width:40%"></div><span class="meter__value">20 / 50</span></div><div class="label">mp · 40%</div></div>
   <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--xp" style="width:12%"></div><span class="meter__value">12 / 100 XP</span></div><div class="label">xp · 12%</div></div>
-  <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--hp" style="width:0%"></div><span class="meter__value" style="color:var(--text-muted)">empty</span></div><div class="label">empty · track + value</div></div>
+  <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--hp-low" style="width:13%"></div><span class="meter__value">8 / 60</span></div><div class="label">hp · low (label reads "HP · LOW")</div></div>
+  <div class="cell"><div class="meter" style="width:240px"><div class="meter__fill meter__fill--hp" style="width:0%"></div><span class="meter__value" style="color:var(--text-muted)">0 / 60</span></div><div class="label">empty · track + value</div></div>
+  <div class="cell"><div class="meter meter--sm" style="width:24px"><div class="meter__fill meter__fill--hp" style="width:60%"></div></div><div class="label">meter--sm · over a mob: 8px, 24px wide, no number</div></div>
 </div>
-<p class="note">The number is always printed inside the bar, so a bar never carries meaning by colour or length alone. Track is <span class="label">--meter-track</span> (17.3:1 against cream text, 5.0:1 against the red fill — WCAG 1.4.11).</p>
+<p class="note">The number is always printed inside the bar, so a bar never carries meaning by colour or length alone. Track is <span class="label">--meter-track</span> (17.3:1 against cream text, 5.0:1 against the red fill — WCAG 1.4.11). The value carries an ink halo on all eight sides because it prints over the fill as well as the track — cream on <span class="label">--meter-xp</span> alone is 1.6:1, and ink on gold is 11.0:1.</p>
 
 <h2>9. Placeholder avatars, nameplates, world pieces</h2>
 <div class="world-strip">
@@ -133,8 +140,7 @@
 </div>
 <p class="note">Task #3 ships these solid rects. The 2px ink outline is load-bearing: a bare gold fill on grass is 1.9:1 and a bare lilac fill is 1.2:1, both under the 3:1 floor for meaningful visuals; with the ink outline the silhouette reads at 7.4:1.</p>
 
-<h2>10. Key chip and skeleton</h2>
-<div class="row" style="align-items:center">
+<h2>10. Key chip and skeleton</h2><div class="row" style="align-items:center">
   <div class="cell"><span class="kbd">←</span><span class="kbd">→</span><span class="kbd">Space</span><span class="kbd">↓</span><div class="label">kbd · rest</div></div>
   <div class="cell"><div class="skeleton" style="width:180px;height:16px"></div><div class="label">skeleton · loading (steps, no easing)</div></div>
 </div>
@@ -149,6 +155,17 @@
   </div>
 </div>
 <p class="note">An accessibility variant of the same layout, not a separate design: surfaces go opaque ink, text pure white, bevels become white inner lines. Shipped as <span class="label">data-skin="high-contrast"</span> on the stage root.</p>
+
+<h2>12. Mob and world-space feedback (new with <code>design/combat/</code>)</h2>
+<div class="row" style="align-items:flex-start">
+  <div class="cell"><div class="mob" style="position:static;width:32px;height:32px"></div><div class="label">mob · --mob-body + mandatory 2px ink outline</div></div>
+  <div class="cell"><div class="mob mob--hit" style="position:static;width:32px;height:32px"></div><div class="label">mob · hit (one tick; reduced-motion swaps to an outline)</div></div>
+  <div class="cell"><div class="meter meter--sm" style="position:relative;width:24px"><div class="meter__fill meter__fill--hp" style="width:35%"></div></div><div class="label">mob bar · 8 x 24px, numberless</div></div>
+  <div class="cell"><div class="float float--damage" style="position:static;animation:none">-12</div><div class="label">float--damage · cream on scrim</div></div>
+  <div class="cell"><div class="float float--exp" style="position:static;animation:none">+40 EXP</div><div class="label">float--exp / --kill · gold on scrim</div></div>
+  <div class="cell"><div class="announce" style="min-width:220px"><div class="announce__title">Level 4</div><div class="announce__body">Max HP 60 → 72 · HP refilled</div></div><div class="label">announce · transient centred banner</div></div>
+</div>
+<p class="note">The mob's 16 x 16 source grid, its palette reasoning and its bar anatomy are specified in <code>design/combat/mob-anatomy.html</code>. <span class="label">.float</span> and <span class="label">.announce</span> are the two world-space feedback components: floats are decoration for sighted players and always <code>aria-hidden</code> (the HUD's live region speaks the same fact), and an announce banner never takes focus and never holds a control, because the player is mid-fight. Both animate in <code>steps()</code> only and flatten under <code>prefers-reduced-motion</code>.</p>
 
 </body>
 </html>
