@@ -6,6 +6,7 @@ import {
   PLAYER_NAMES,
   TICK_MS,
   TICK_STATS_WINDOW,
+  baseMaxHp,
   playerAnim,
   sanitizeInput,
   spawnMonster,
@@ -83,6 +84,10 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.onGround = true;
     player.anim = 'idle';
     player.name = PLAYER_NAMES[this.state.players.size % PLAYER_NAMES.length]!;
+    player.maxHp = baseMaxHp();
+    player.hp = player.maxHp;
+    player.level = 1;
+    player.exp = 0;
     this.state.players.set(client.sessionId, player);
   }
 

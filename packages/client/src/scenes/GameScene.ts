@@ -11,6 +11,10 @@ interface NetPlayer {
   facing: number;
   anim: string;
   name: string;
+  level: number;
+  exp: number;
+  hp: number;
+  maxHp: number;
 }
 
 interface NetMonster {
@@ -163,6 +167,8 @@ export class GameScene extends Phaser.Scene {
       sprite.setTexture(texture);
       sprite.setFlipX(facing < 0);
       plates.push({ id: key, name: player.name, local, worldX: pos.x, worldY: pos.y });
+      // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it
+      if (local) this.hud.updateSelf(player);
     });
     this.hud.setNameplates(plates, this.cameras.main.scrollX);
 

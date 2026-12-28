@@ -21,6 +21,11 @@ export const Player = schema(
     onGround: t.boolean(),
     anim: t.string(),
     name: t.string(),
+    // server-owned: no client path writes these, the HUD only prints what arrives
+    hp: t.number(),
+    maxHp: t.number(),
+    level: t.number(),
+    exp: t.number(),
   },
   'Player',
 );

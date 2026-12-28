@@ -17,3 +17,9 @@ export const PING_MAX_RETRIES = 2; // missed probes before the server terminates
 export const MAX_PLAYERS = 64; // one map's seat limit; the channel list and the HUD print this same number
 export const TICK_P95_BUDGET_MS = 16; // a tick's wall-clock budget: half of TICK_MS, the capacity bar
 export const TICK_STATS_WINDOW = 150; // ticks per percentile sample (≈5 s at TICK_MS = 33)
+
+// progression: the server owns these four numbers, the HUD only prints them (design/combat/)
+export const HP_BASE = 60; // HP at level 1
+export const HP_PER_LEVEL = 12; // added max HP per level past the first
+export const EXP_BASE = 40; // EXP needed for level 2; level n needs EXP_BASE * n
+export const MAX_LEVEL = 10; // the cap: no EXP is earned past it
