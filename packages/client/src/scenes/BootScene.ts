@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { GROUND_CAP_H, PLAYER_H, PLAYER_W, TILE } from '@slopstory/shared';
-import { token, tokenColor } from '../tokens';
+import { token, tokenColor, tokenPx } from '../tokens';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -84,6 +84,26 @@ export class BootScene extends Phaser.Scene {
       });
       g.generateTexture(`avatar-climb-${identity}`, PLAYER_W, PLAYER_H);
     }
+
+    // the .mob recipe from tokens.css (the grid in design/combat/mob-anatomy.html): a cool-hue blob
+    // whose mandatory ink ring is the bitmap's outer row/column, same flat-fill rule as the avatars
+    const mobW = tokenPx('--mob-w');
+    const mobH = tokenPx('--mob-h');
+    g.clear();
+    g.fillStyle(tokenColor('--mob-body'));
+    g.fillRect(0, 0, mobW, mobH);
+    g.fillStyle(tokenColor('--mob-body-dark')); // underside rows: interior shading, never the edge
+    g.fillRect(outline, mobH - 8, mobW - outline * 2, 4);
+    g.fillRect(6, mobH - 4, 6, 2); // the two feet the grid leaves in the body colour
+    g.fillRect(mobW - 12, mobH - 4, 6, 2);
+    g.fillStyle(tokenColor('--mob-accent')); // the ridge
+    for (const x of [6, 14, 22]) g.fillRect(x, 4, 4, 4);
+    g.fillStyle(tokenColor('--mob-eye'));
+    g.fillRect(6, 10, 4, 8); // the two eye columns
+    g.fillRect(mobW - 10, 10, 4, 8);
+    g.lineStyle(outline, ink);
+    g.strokeRect(outline / 2, outline / 2, mobW - outline, mobH - outline);
+    g.generateTexture('mob-slime', mobW, mobH);
 
     g.destroy();
 

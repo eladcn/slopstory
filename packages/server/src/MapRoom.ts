@@ -2,17 +2,30 @@ import { type Client, type StepContext, Room } from '@colyseus/core';
 import {
   MAIN_WORLD,
   MAX_PLAYERS,
+  MONSTER_KINDS,
   PLAYER_NAMES,
   TICK_MS,
   playerAnim,
   sanitizeInput,
+  spawnMonster,
+  stepMonster,
   stepPlayer,
   type MoveInput,
+  type MonsterSim,
   type PlayerSim,
 } from '@slopstory/shared';
-import { MapState, MoveInputSchema, Player } from './state';
+import { MapState, Monster, MoveInputSchema, Player } from './state';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false };
+
+/** The sim → wire copy, field by field like the players' copy in `tick`. */
+function writeMonster(entry: Monster, m: MonsterSim): void {
+  entry.x = m.x;
+  entry.y = m.y;
+  entry.facing = m.facing;
+  entry.anim = playerAnim(m);
+  entry.hp = m.hp;
+}
 
 export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   autoDispose = false;
@@ -24,8 +37,22 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
 
   private sims = new Map<string, PlayerSim>();
 
+  // keyed by a stable per-kind id (`${kind}-${index}`), so a late joiner sees the same mob, not a new one
+  private monsters = new Map<string, MonsterSim>();
+
   onCreate(): void {
     this.state = new MapState();
+    MAIN_WORLD.monsters.forEach((spawn, index) => {
+      const id = `${spawn.kind}-${index}`;
+      const kind = MONSTER_KINDS[spawn.kind];
+      if (!kind)
+        throw new Error(`world '${MAIN_WORLD.name}' spawns unknown monster kind '${spawn.kind}'`);
+      const mob = spawnMonster(id, kind, MAIN_WORLD);
+      this.monsters.set(id, mob);
+      const entry = new Monster();
+      writeMonster(entry, mob);
+      this.state.monsters.set(id, entry);
+    });
     // 1000 / TICK_MS, not 30: keeps ctx.dt exactly TICK_MS / 1000, the dt the client predicts at.
     this.setFixedTimestep((ctx) => this.tick(ctx), 1000 / TICK_MS);
   }
@@ -77,6 +104,14 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       player.facing = sim.facing;
       player.onGround = sim.onGround;
       player.anim = playerAnim(sim);
+    }
+
+    for (const [id, mob] of this.monsters) {
+      stepMonster(mob, MAIN_WORLD, ctx.dt);
+
+      const entry = this.state.monsters.get(id);
+      if (!entry) continue;
+      writeMonster(entry, mob);
     }
   }
 }
