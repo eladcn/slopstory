@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en" data-skin="day">
+<head>
+<meta charset="utf-8">
+<title>SlopStory — channel list (PRD #25 Q5, 1280 wide)</title>
+<link rel="stylesheet" href="../system/tokens.css">
+<link rel="stylesheet" href="./sprites.css">
+<style>
+  /* Mock page furniture only: headings, notes, the gaps between stages. Not the system. */
+  body { padding: var(--space-8) 0; }
+  h1 { font-size: var(--text-xl); margin: 0 0 var(--space-2) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  h2 { font-size: var(--text-md); margin: var(--space-16) 0 var(--space-4) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--accent-gold); }
+  p.note { color: var(--text-muted); font-size: var(--text-sm); max-width: 96ch; margin: 0 0 var(--space-4) var(--space-8); }
+  code { font-size: var(--text-sm); color: var(--text-secondary); }
+  body.single { padding: 0; }
+  body.single h1, body.single p.note, body.single h2 { display: none; }
+  body.single section.state { margin: 0; }
+
+  /* ---- the screen itself. Every value is a token or a multiple of one. ---- */
+  .scrim { position: absolute; inset: 0; background: var(--surface-scrim); z-index: 8; }
+  .dialog {
+    position: absolute; z-index: 9; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: calc(var(--tile) * 17);              /* 544 px = 17 tiles */
+    background: var(--surface-panel);
+    border: var(--border-1) solid var(--border-ink);
+    box-shadow: var(--elevation-panel), var(--bevel);
+    padding: var(--space-6);
+  }
+  .dialog__title {
+    font-size: var(--text-lg); letter-spacing: var(--tracking-label); text-transform: uppercase;
+    color: var(--text-primary);
+  }
+  .dialog__sub { font-size: var(--text-2xs); color: var(--text-muted); letter-spacing: var(--tracking-label); text-transform: uppercase; margin-top: var(--space-1); }
+  .channels { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .channel {
+    display: grid; grid-template-columns: calc(var(--tile) * 2.5) 1fr calc(var(--tile) * 3) calc(var(--tile) * 5);
+    align-items: center; gap: var(--space-3);
+    padding: var(--space-2);
+    border: var(--border-1) solid transparent;
+  }
+  .channel[aria-selected="true"] { background: var(--surface-raised); border-color: var(--border-ink); box-shadow: var(--bevel); }
+  .channel__no { font-size: var(--text-sm); color: var(--text-secondary); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  .channel__pop { font-size: var(--text-xs); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .channel__here { font-size: var(--text-2xs); color: var(--accent-gold); letter-spacing: var(--tracking-label); text-transform: uppercase; justify-self: start; }
+  .channel .pill { justify-self: start; }
+  .channel--here .channel__no { color: var(--accent-gold); }
+  .dialog__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-6); }
+  .hint { font-size: var(--text-2xs); color: var(--text-muted); letter-spacing: var(--tracking-label); text-transform: uppercase; white-space: nowrap; }
+  .dialog__foot .button { flex: 0 0 auto; }
+  .full-msg { font-size: var(--text-xs); color: var(--state-danger); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  /* the map behind the dialog: the same world pieces, dimmed by the scrim */
+  .world-mini { position: absolute; inset: 0; }
+</style>
+</head>
+<body>
+
+<h1>SlopStory — the channel list</h1>
+<p class="note">PRD #25 question 5. A channel is an independent instance of the same maps, so the list promises
+one thing and one thing only: <em>the same place, different people</em>. It opens with <span class="kbd">C</span>
+from the playing screen, and unbidden when a join is rejected with <code>Map is full</code>. Populations are the
+instance's real count (<code>state.stats.playerCount</code>), capped at <code>MAX_PLAYERS</code> = 64. The map
+behind the scrim is the map you are already standing in — this screen never leaves the game.</p>
+
+<section class="state" id="state-success"><h2>State: success — the list with populations (this is the normal view)</h2>
+<p class="note">Channel 2 is selected (it is where you are). Arrow keys move the selection, <span class="kbd">Enter</span> joins it, <span class="kbd">Esc</span> closes without changing anything. A channel at the cap is <em>Full</em>: its Join button is disabled and its row still tells you the number, because "full" is information, not an error.</p>
+<div class="stage">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ch-title-1">
+    <div class="dialog__title" id="ch-title-1">Channels · Fernhollow Glade</div>
+    <div class="dialog__sub">The same map, different players · 64 per channel</div>
+    <ul class="channels" role="listbox" aria-label="Channels" tabindex="0">
+      <li class="channel" role="option" aria-selected="false">
+        <span class="channel__no">Ch 1</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--busy" style="width:78%"></span></span>
+        <span class="channel__pop">50/64</span>
+        <span class="pill pill--warn"><span class="pill__dot"></span>Busy</span>
+      </li>
+      <li class="channel channel--here" role="option" aria-selected="true">
+        <span class="channel__no">Ch 2</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--open" style="width:20%"></span></span>
+        <span class="channel__pop">13/64</span>
+        <span class="channel__here">You are here</span>
+      </li>
+      <li class="channel" role="option" aria-selected="false">
+        <span class="channel__no">Ch 3</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--open" style="width:6%"></span></span>
+        <span class="channel__pop">4/64</span>
+        <span class="pill pill--ok"><span class="pill__dot"></span>Open</span>
+      </li>
+      <li class="channel" role="option" aria-selected="false">
+        <span class="channel__no">Ch 4</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--busy" style="width:64%"></span></span>
+        <span class="channel__pop">41/64</span>
+        <span class="pill pill--warn"><span class="pill__dot"></span>Busy</span>
+      </li>
+      <li class="channel" role="option" aria-selected="false">
+        <span class="channel__no">Ch 5</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--full" style="width:100%"></span></span>
+        <span class="channel__pop">64/64</span>
+        <span class="pill pill--bad"><span class="pill__dot"></span>Full</span>
+      </li>
+      <li class="channel" role="option" aria-selected="false">
+        <span class="channel__no">Ch 6</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--open" style="width:11%"></span></span>
+        <span class="channel__pop">7/64</span>
+        <span class="pill pill--ok"><span class="pill__dot"></span>Open</span>
+      </li>
+    </ul>
+    <div class="dialog__foot">
+      <span class="hint"><span class="kbd">↑</span><span class="kbd">↓</span> Choose · <span class="kbd">Enter</span> Join · <span class="kbd">Esc</span> Close</span>
+      <button class="button button--primary" type="button">Join channel 2</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-loading"><h2>State: loading — the list has not arrived</h2>
+<p class="note">Populations come from the server, so they are never guessed at: each row is a skeleton bar and a skeleton number, and Join is disabled until the first list lands. The player is still in the world behind the scrim the whole time — opening this screen does not disconnect anyone.</p>
+<div class="stage">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ch-title-2" aria-busy="true">
+    <div class="dialog__title" id="ch-title-2">Channels · Fernhollow Glade</div>
+    <div class="dialog__sub">Loading populations…</div>
+    <ul class="channels" role="listbox" aria-label="Channels" tabindex="0">
+      <li class="channel"><span class="channel__no skeleton">Ch 1</span><span class="meter meter--sm skeleton" aria-hidden="true"></span><span class="channel__pop skeleton">00/64</span><span></span></li>
+      <li class="channel"><span class="channel__no skeleton">Ch 2</span><span class="meter meter--sm skeleton" aria-hidden="true"></span><span class="channel__pop skeleton">00/64</span><span></span></li>
+      <li class="channel"><span class="channel__no skeleton">Ch 3</span><span class="meter meter--sm skeleton" aria-hidden="true"></span><span class="channel__pop skeleton">00/64</span><span></span></li>
+      <li class="channel"><span class="channel__no skeleton">Ch 4</span><span class="meter meter--sm skeleton" aria-hidden="true"></span><span class="channel__pop skeleton">00/64</span><span></span></li>
+    </ul>
+    <div class="dialog__foot">
+      <span class="hint"><span class="kbd">Esc</span> Back</span>
+      <button class="button" type="button" disabled aria-disabled="true">Join channel</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-rejected"><h2>State: rejected — the channel you picked filled up while you were choosing</h2>
+<p class="note">This is the one failure the screen exists for: <code>joinOrCreate</code> rejects with the server's own string, <code>Map is full</code> (task #30), and the list says it in the row you chose. The dialog stays open, the selection stays put, and nothing on the other side was torn down — the player is still in channel 2. Pick again or go back.</p>
+<div class="stage">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ch-title-3">
+    <div class="dialog__title" id="ch-title-3">Channels · Fernhollow Glade</div>
+    <div class="dialog__sub">The same map, different players · 64 per channel</div>
+    <ul class="channels" role="listbox" aria-label="Channels" tabindex="0">
+      <li class="channel" role="option" aria-selected="false">
+        <span class="channel__no">Ch 1</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--busy" style="width:78%"></span></span>
+        <span class="channel__pop">50/64</span>
+        <span class="pill pill--warn"><span class="pill__dot"></span>Busy</span>
+      </li>
+      <li class="channel channel--here" role="option" aria-selected="false">
+        <span class="channel__no">Ch 2</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--open" style="width:20%"></span></span>
+        <span class="channel__pop">13/64</span>
+        <span class="channel__here">You are here</span>
+      </li>
+      <li class="channel" role="option" aria-selected="true" aria-describedby="ch-full">
+        <span class="channel__no">Ch 4</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--full" style="width:100%"></span></span>
+        <span class="channel__pop">64/64</span>
+        <span class="pill pill--bad"><span class="pill__dot"></span>Full</span>
+      </li>
+    </ul>
+    <p class="full-msg" id="ch-full" role="alert">Map is full — channel 4 has no room. Pick another.</p>
+    <div class="dialog__foot">
+      <span class="hint"><span class="kbd">↑</span><span class="kbd">↓</span> Choose · <span class="kbd">Enter</span> Join · <span class="kbd">Esc</span> Close</span>
+      <button class="button button--primary" type="button" disabled aria-disabled="true">Join channel 4</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-error"><h2>State: error — the connection is gone</h2>
+<p class="note">Same dialog, no populations to trust: the rows keep their last-known numbers, greyed, and the only control is <span class="kbd">Reconnect</span>. The list never invents a population — a stale number that looks live is worse than none, so grey is what marks it stale, with the word "last known" beside it.</p>
+<div class="stage">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ch-title-4">
+    <div class="dialog__title" id="ch-title-4">Channels · Fernhollow Glade</div>
+    <div class="dialog__sub">Last known populations · not live</div>
+    <ul class="channels" role="listbox" aria-label="Channels" tabindex="0">
+      <li class="channel" role="option" aria-selected="false" aria-disabled="true">
+        <span class="channel__no">Ch 1</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--stale" style="width:78%"></span></span>
+        <span class="channel__pop">50/64</span>
+        <span class="pill"><span class="pill__dot"></span>Unknown</span>
+      </li>
+      <li class="channel" role="option" aria-selected="true" aria-disabled="true">
+        <span class="channel__no">Ch 2</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--stale" style="width:20%"></span></span>
+        <span class="channel__pop">13/64</span>
+        <span class="channel__here">You were here</span>
+      </li>
+    </ul>
+    <p class="full-msg" role="alert">Disconnected — the channel list is not live.</p>
+    <div class="dialog__foot">
+      <span class="hint"><span class="kbd">Esc</span> Back</span>
+      <button class="button button--primary" type="button">Reconnect</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-high-contrast"><h2>State: high contrast — the accessibility skin</h2>
+<p class="note">Opaque ink panels, pure-white text, and the population bars keep an ink border so a filled bar is still a shape and not a blob. The selected row keeps a border as well as a background, so "selected" is never carried by colour alone (WCAG 1.4.1).</p>
+<div class="stage" data-skin="high-contrast">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ch-title-5">
+    <div class="dialog__title" id="ch-title-5">Channels · Fernhollow Glade</div>
+    <div class="dialog__sub">The same map, different players · 64 per channel</div>
+    <ul class="channels" role="listbox" aria-label="Channels" tabindex="0">
+      <li class="channel" role="option" aria-selected="false">
+        <span class="channel__no">Ch 1</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--busy" style="width:78%"></span></span>
+        <span class="channel__pop">50/64</span>
+        <span class="pill pill--warn"><span class="pill__dot"></span>Busy</span>
+      </li>
+      <li class="channel channel--here" role="option" aria-selected="true">
+        <span class="channel__no">Ch 2</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--open" style="width:20%"></span></span>
+        <span class="channel__pop">13/64</span>
+        <span class="channel__here">You are here</span>
+      </li>
+      <li class="channel" role="option" aria-selected="false">
+        <span class="channel__no">Ch 5</span>
+        <span class="meter meter--sm" aria-hidden="true"><span class="meter__fill meter__fill--full" style="width:100%"></span></span>
+        <span class="channel__pop">64/64</span>
+        <span class="pill pill--bad"><span class="pill__dot"></span>Full</span>
+      </li>
+    </ul>
+    <div class="dialog__foot">
+      <span class="hint"><span class="kbd">↑</span><span class="kbd">↓</span> Choose · <span class="kbd">Enter</span> Join · <span class="kbd">Esc</span> Close</span>
+      <button class="button button--primary" type="button">Join channel 2</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<script>
+  /* Mock-only affordance, not part of the system: #state-<n> (or ?state=) shows one
+   * state at a time so it can be screenshotted at the stage's exact 1280 x 704. */
+  const want = (location.hash.replace('#state-','') || new URLSearchParams(location.search).get('state') || '').trim();
+  if (want) {
+    document.querySelectorAll('section.state').forEach(s => { if (s.id !== 'state-' + want) s.remove(); });
+    document.body.classList.add('single');
+  }
+</script>
+</body>
+</html>
