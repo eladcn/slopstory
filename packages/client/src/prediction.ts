@@ -8,6 +8,7 @@ import {
   sanitizeInput,
   stepPlayer,
   type MoveInput,
+  type PlayerAnim,
   type PlayerSim,
 } from '@slopstory/shared';
 
@@ -52,7 +53,7 @@ export interface Prediction {
   externalInput(): MoveInput | undefined;
   players(): PlayersMap | undefined;
   renderPos(id: string): { x: number; y: number } | undefined;
-  localAnim(): 'idle' | 'run' | 'jump';
+  localAnim(): PlayerAnim;
   localFacing(): 1 | -1;
 }
 
@@ -147,7 +148,7 @@ export function createPrediction(room: Room): Prediction {
       return { x: predict.value(player, 'x'), y: predict.value(player, 'y') };
     },
 
-    localAnim(): 'idle' | 'run' | 'jump' {
+    localAnim(): PlayerAnim {
       return playerAnim(sim ?? IDLE_SIM);
     },
 

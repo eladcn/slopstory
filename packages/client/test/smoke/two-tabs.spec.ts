@@ -264,6 +264,7 @@ it('up on the ladder climbs at CLIMB_SPEED and stands the player on the high dec
 
   const t0 = Date.now();
   const ladderCenter = LADDER.x + LADDER.w / 2;
+  const animsMidClimb: string[] = [];
   const climbed = await driveUntil(
     tab.page,
     'stood on the high deck',
@@ -271,6 +272,8 @@ it('up on the ladder climbs at CLIMB_SPEED and stands the player on the high dec
     // run input still in flight can drift the avatar off the ladder; re-center while still holding up,
     // because the server ignores moveX once the player is on a ladder
     (s) => {
+      // the pose is server-authored on Player.anim, so a mid-climb sample is the wire proving the pose
+      if (!near(s.y, GROUND_Y) && !near(s.y, DECK_Y)) animsMidClimb.push(s.anim);
       const dx = ladderCenter - (s.serverX + PLAYER_W / 2);
       const moveX = near(s.y, GROUND_Y) && Math.abs(dx) > 12 ? Math.sign(dx) : 0;
       return [moveX, false, false, true];
@@ -280,6 +283,10 @@ it('up on the ladder climbs at CLIMB_SPEED and stands the player on the high dec
   await release(tab.page);
   expect(near(climbed.y, DECK_Y)).toBe(true);
   expect(climbMs).toBeGreaterThanOrEqual((LADDER.h / CLIMB_SPEED) * 1000 * 0.8);
+  // a climber has onGround false, so without the climb pose playerAnim answers 'jump' and climbing is
+  // indistinguishable from a fall — the pose must be visible in the other channel the game has: the wire
+  expect(animsMidClimb.length).toBeGreaterThan(0);
+  expect(animsMidClimb.every((a) => a === 'climb')).toBe(true);
 }, 120_000);
 
 it('the production build exposes no window.__slop while the dev serve does', async () => {
