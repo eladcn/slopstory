@@ -1,5 +1,6 @@
 import { type Room, Client } from '@colyseus/sdk';
 import {
+  GROUND_CAP_H,
   MAIN_WORLD,
   PLAYER_H,
   PLAYER_W,
@@ -31,7 +32,10 @@ export class GameScene extends Phaser.Scene {
 
   async create(): Promise<void> {
     for (const pl of MAIN_WORLD.platforms) {
-      this.add.tileSprite(pl.x + pl.w / 2, pl.y + pl.h / 2, pl.w, pl.h, 'platform-tile');
+      const cx = pl.x + pl.w / 2;
+      this.add.tileSprite(cx, pl.y + GROUND_CAP_H / 2, pl.w, GROUND_CAP_H, 'ground-cap');
+      const bodyH = pl.h - GROUND_CAP_H;
+      this.add.tileSprite(cx, pl.y + GROUND_CAP_H + bodyH / 2, pl.w, bodyH, 'loam-tile');
     }
     this.cameras.main.setBounds(0, 0, MAIN_WORLD.width, MAIN_WORLD.height);
 

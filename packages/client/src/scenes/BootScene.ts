@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { PLAYER_H, PLAYER_W, TILE } from '@slopstory/shared';
+import { GROUND_CAP_H, PLAYER_H, PLAYER_W, TILE } from '@slopstory/shared';
 import { token, tokenColor } from '../tokens';
 
 export class BootScene extends Phaser.Scene {
@@ -12,9 +12,7 @@ export class BootScene extends Phaser.Scene {
     const ink = tokenColor('--border-ink');
     const outline = Number.parseInt(token('--avatar-outline'), 10);
 
-    // ground tile: the .ground recipe from tokens.css — ink lip, grass band, loam body
-    g.fillStyle(tokenColor('--world-loam'));
-    g.fillRect(0, 0, TILE, TILE);
+    // the .ground recipe from tokens.css, split so tiling repeats loam only, never the grass line
     g.fillStyle(ink);
     g.fillRect(0, 0, TILE, 2);
     g.fillStyle(tokenColor('--world-grass-light'));
@@ -23,13 +21,15 @@ export class BootScene extends Phaser.Scene {
     g.fillRect(0, 6, TILE, 4);
     g.fillStyle(tokenColor('--world-grass-dark'));
     g.fillRect(0, 10, TILE, 2);
-    g.fillStyle(tokenColor('--world-loam-light'));
-    g.fillRect(0, 12, TILE, 4);
+    g.generateTexture('ground-cap', TILE, GROUND_CAP_H);
+
     g.fillStyle(tokenColor('--world-loam'));
-    g.fillRect(0, 16, TILE, 8);
+    g.fillRect(0, 0, TILE, TILE);
+    g.fillStyle(tokenColor('--world-loam-light'));
+    g.fillRect(0, 0, TILE, 4);
     g.fillStyle(tokenColor('--world-loam-dark'));
-    g.fillRect(0, 24, TILE, 8);
-    g.generateTexture('platform-tile', TILE, TILE);
+    g.fillRect(0, 20, TILE, 12);
+    g.generateTexture('loam-tile', TILE, TILE);
 
     const body = (fill: number, top: number, legs?: () => void): void => {
       g.clear();
