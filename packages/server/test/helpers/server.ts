@@ -33,11 +33,16 @@ export interface TestServer {
 }
 
 /** Boot the real server (`packages/server/src/index.ts`) as a child process on a free PORT. */
-export async function startTestServer(): Promise<TestServer> {
+export async function startTestServer(opts: { dev?: boolean } = {}): Promise<TestServer> {
   const port = await freePort();
   const child: ChildProcess = spawn(process.execPath, [tsx, serverEntry], {
     cwd: repoRoot,
-    env: { ...process.env, PORT: String(port), NODE_ENV: 'production' },
+    detached: true, // its own process group: tsx spawns a grandchild that owns the port
+    env: {
+      ...process.env,
+      PORT: String(port),
+      NODE_ENV: opts.dev ? 'development' : 'production',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -63,7 +68,12 @@ function kill(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     child.once('exit', () => resolve());
-    child.kill('SIGKILL');
+    // SIGKILL on the child alone leaves tsx's grandchild holding the port (the leak that OOM-kills a suite)
+    try {
+      process.kill(-child.pid!, 'SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
   });
 }
 
