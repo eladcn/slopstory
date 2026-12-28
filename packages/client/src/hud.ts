@@ -45,7 +45,14 @@ const SHEET = `
   .hud-right { top: var(--space-4); right: var(--space-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); }
   .hud-controls { bottom: var(--space-4); left: var(--space-4); }
   .hud-me { bottom: var(--space-4); right: var(--space-4); }
-  .hud-callout { bottom: var(--space-12); left: 50%; transform: translateX(-50%); }
+  /* The mock anchors this --space-12 from the bottom; the camera keeps the local avatar screen-centred, so a
+   * bottom-anchored panel would sit on the avatar and its nameplate — the one body the player looks for.
+   * Cleared by body + nameplate + a gap, each a token. */
+  .hud-callout {
+    bottom: calc(var(--avatar-h) + var(--space-16) + var(--space-12));
+    left: 50%;
+    transform: translateX(-50%);
+  }
   .hud-map__name { font-size: var(--text-md); color: var(--text-primary); letter-spacing: var(--tracking-label); }
   .hud-map__sub { font-size: var(--text-2xs); color: var(--text-muted); letter-spacing: var(--tracking-label); text-transform: uppercase; }
   .roster { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-1); }

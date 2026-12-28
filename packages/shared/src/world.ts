@@ -45,5 +45,9 @@ export const MAIN_WORLD: World = {
   ],
   // top == the high deck's top y, bottom == the ground surface: climbing out stands you on the deck
   ladders: [{ x: 2784, y: 448, w: 32, h: 192 }],
-  spawn: { x: 120, y: 640 - PLAYER_H },
+  // design/hud/hud.html draws the player standing here (empty state: avatar left 1008, nameplate 1020) —
+  // clear of the controls panel (x 16–248), the centred callout (x ~340–940) and the You chip (x >1176).
+  // ponytail: 40px join stagger (MapRoom.onJoin) reaches the You chip by the 6th player; raise the
+  // stagger or spread spawns in a row if an 8-player lobby ever reads as stacked.
+  spawn: { x: 1008, y: 640 - PLAYER_H },
 };
