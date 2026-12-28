@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en" data-skin="day">
+<head>
+<meta charset="utf-8">
+<title>SlopStory — the account gate (PRD #48, 1280 wide)</title>
+<link rel="stylesheet" href="../system/tokens.css">
+<link rel="stylesheet" href="../world/sprites.css">
+<style>
+  /* Mock page furniture only: headings, notes, the gaps between stages. Not the system. */
+  body { padding: var(--space-8) 0; min-width: var(--stage-w); }
+  h1 { font-size: var(--text-xl); margin: 0 0 var(--space-2) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  h2 { font-size: var(--text-md); margin: var(--space-16) 0 var(--space-4) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--accent-gold); }
+  h3 { font-size: var(--text-sm); margin: var(--space-6) 0 var(--space-2) 0; color: var(--text-secondary); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  p.note { color: var(--text-muted); font-size: var(--text-sm); max-width: 96ch; margin: 0 0 var(--space-4) var(--space-8); }
+  code { font-size: var(--text-sm); color: var(--text-secondary); }
+  body.single { padding: 0; }
+  body.single h1, body.single p.note, body.single h2, body.single h3 { display: none; }
+  body.single section.state { margin: 0; }
+
+  /* ---- screen-local anchoring only; every value is a token or a multiple of one ---- */
+  .world-mini { position: absolute; inset: 0; }
+  .dialog--wide { width: calc(var(--tile) * 19); }   /* 608 px: the look strip needs the room */
+  .row-2 { display: flex; gap: var(--space-3); align-items: flex-end; }
+  .row-2 .field { flex: 1 1 auto; }
+  .field { position: relative; }
+  .foot-links { display: flex; align-items: center; gap: var(--space-4); }
+  .status-line { font-size: var(--text-2xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--text-muted); margin-top: var(--space-4); }
+  .guest-line { font-size: var(--text-2xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--text-muted); margin-top: var(--space-2); }
+  .narrow-actions { display: flex; flex-direction: column; gap: var(--space-2); }
+  .narrow-actions .button { width: 100%; }
+  /* Label/value rows: a two-column grid, because an inline min-width on a <span> is
+   * ignored and the label lands flush on its value (caught reading the render). */
+  .stats { display: grid; grid-template-columns: calc(var(--tile) * 3) 1fr; gap: var(--space-2) var(--space-2); align-items: baseline; }
+  .stats > .label { min-width: 0; }
+</style>
+</head>
+<body>
+
+<h1>SlopStory — the account gate</h1>
+<p class="note">PRD #48: registration, a character name of one's own, one active session per account, and guests still playing. Four screens at the same 1280 x 704 stage, on the same world, with the same chrome tokens. Nothing here is a marketing page: the gate is a dialog over the map you can already see, and the guest path is one <span class="kbd">Tab</span> and one <span class="kbd">Enter</span> away. The map behind every scrim is the same Fernhollow Glade stand-in used by <code>design/world/channels.html</code> — the game is never paused behind a form.</p>
+
+<!-- ============================ 1. THE GATE ============================ -->
+
+<section class="state" id="state-gate"><h2>1 · Gate — sign in (the normal first view)</h2>
+<p class="note">A first visit on a browser with no session cookie. Two tabs switch between the two paths, and the guest path is on the screen with equal weight: no visitor has to hunt for the way in. <span class="kbd">Tab</span> order is handle, password, Show, Sign in, Create account, Play as guest.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gate-title-1">
+    <div class="brand">
+      <div class="brand__name" id="gate-title-1">SlopStory</div>
+      <div class="brand__tag">Fernhollow Glade · a world with other people in it</div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Choose how to enter">
+      <button class="tab" role="tab" id="tab-in-1" aria-selected="true" aria-controls="panel-1" type="button">Sign in</button>
+      <button class="tab" role="tab" id="tab-up-1" aria-selected="false" aria-controls="panel-1" type="button">Create account</button>
+    </div>
+    <div class="dialog__body" id="panel-1" role="tabpanel" aria-labelledby="tab-in-1">
+      <div class="field">
+        <label class="field__label" for="h-1">Handle</label>
+        <input class="input" id="h-1" name="handle" autocomplete="username" maxlength="16" placeholder="pip">
+      </div>
+      <div class="field">
+                  <label class="field__label" for="p-1">Password</label>
+          <input class="input" id="p-1" name="password" type="password" autocomplete="current-password">
+          <button class="button button--ghost field__toggle" type="button" aria-pressed="false" aria-controls="p-1">Show</button>
+              </div>
+      <div class="narrow-actions">
+        <button class="button button--primary" type="submit">Sign in</button>
+      </div>
+      <p class="guest-line">No account yet? Use <strong>Create account</strong> above.</p>
+    </div>
+    <div class="divider">or</div>
+    <button class="button" type="button">Play as guest</button>
+    <p class="status-line">A guest keeps nothing. Your name is dealt to you and your level goes when the tab closes.</p>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-gate-create"><h2>1b · Gate — create account (the same dialog, other tab)</h2>
+<p class="note">Same dialog, same size, nothing jumps: only the fields and the button label change. Both passwords are asked for because there is no e-mail to recover through — this is the only place the rule is enforced at the type. The button is enabled while the fields are incomplete and the refusal arrives as a message under the field it belongs to (see 1c), so the failure is never a grey button with no reason.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gate-title-2">
+    <div class="brand">
+      <div class="brand__name" id="gate-title-2">SlopStory</div>
+      <div class="brand__tag">Fernhollow Glade · a world with other people in it</div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Choose how to enter">
+      <button class="tab" role="tab" id="tab-in-2" aria-selected="false" aria-controls="panel-2" type="button">Sign in</button>
+      <button class="tab" role="tab" id="tab-up-2" aria-selected="true" aria-controls="panel-2" type="button">Create account</button>
+    </div>
+    <div class="dialog__body" id="panel-2" role="tabpanel" aria-labelledby="tab-up-2">
+      <div class="field">
+        <label class="field__label" for="h-2">Handle</label>
+        <input class="input" id="h-2" name="handle" autocomplete="username" maxlength="16" placeholder="pip">
+        <span class="field__hint">3-16 letters, numbers, dot, dash, underscore</span>
+      </div>
+      <div class="field">
+                  <label class="field__label" for="p-2">Password</label>
+          <input class="input" id="p-2" name="password" type="password" autocomplete="new-password">
+          <button class="button button--ghost field__toggle" type="button" aria-pressed="false" aria-controls="p-2">Show</button>
+                <span class="field__hint">At least 8 characters</span>
+      </div>
+      <div class="field">
+        <label class="field__label" for="p2-2">Repeat password</label>
+        <input class="input" id="p2-2" name="confirm" type="password" autocomplete="new-password">
+      </div>
+      <div class="narrow-actions">
+        <button class="button button--primary" type="submit">Create account</button>
+      </div>
+    </div>
+    <div class="divider">or</div>
+    <button class="button" type="button">Play as guest</button>
+    <p class="status-line">Passwords are hashed on the server and never stored or logged in the clear.</p>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-gate-taken"><h2>1c · Gate — create account refused (duplicate handle)</h2>
+<p class="note">The server said no, so the form never clears: the handle stays exactly as typed and the focus returns to the field that has to change. The refusal prints in words under it, in <code>--state-danger</code>, and is announced through <code>role="alert"</code> — a sighted player reads it, a screen-reader player hears it, neither depends on the red. Repeat is <em>not</em> refused for the same reason; a wrong name is the only fault to fix.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gate-title-3">
+    <div class="brand">
+      <div class="brand__name" id="gate-title-3">SlopStory</div>
+      <div class="brand__tag">Fernhollow Glade · a world with other people in it</div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Choose how to enter">
+      <button class="tab" role="tab" id="tab-in-3" aria-selected="false" aria-controls="panel-3" type="button">Sign in</button>
+      <button class="tab" role="tab" id="tab-up-3" aria-selected="true" aria-controls="panel-3" type="button">Create account</button>
+    </div>
+    <div class="dialog__body" id="panel-3" role="tabpanel" aria-labelledby="tab-up-3">
+      <div class="field">
+        <label class="field__label" for="h-3">Handle</label>
+        <input class="input" id="h-3" name="handle" autocomplete="username" maxlength="16" value="pip" aria-invalid="true" aria-describedby="h-3-err">
+        <span class="field__error" id="h-3-err" role="alert">That name is taken</span>
+      </div>
+      <div class="field">
+                  <label class="field__label" for="p-3">Password</label>
+          <input class="input" id="p-3" name="password" type="password" autocomplete="new-password">
+          <button class="button button--ghost field__toggle" type="button" aria-pressed="false" aria-controls="p-3">Show</button>
+                <span class="field__hint">At least 8 characters</span>
+      </div>
+      <div class="field">
+        <label class="field__label" for="p2-3">Repeat password</label>
+        <input class="input" id="p2-3" name="confirm" type="password" autocomplete="new-password">
+      </div>
+      <div class="narrow-actions">
+        <button class="button button--primary" type="submit">Create account</button>
+      </div>
+    </div>
+    <div class="divider">or</div>
+    <button class="button" type="button">Play as guest</button>
+    <p class="status-line">Try a different handle — nothing you typed has been lost.</p>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-gate-invalid"><h2>1d · Gate — create account refused (weak password, mismatched repeat)</h2>
+<p class="note">Two fields can fail at once, so each carries its own message — one shared banner would not say which box to fix. The messages are the server's own words, because the client and the server must never hold two versions of a rule.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gate-title-4">
+    <div class="brand">
+      <div class="brand__name" id="gate-title-4">SlopStory</div>
+      <div class="brand__tag">Fernhollow Glade · a world with other people in it</div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Choose how to enter">
+      <button class="tab" role="tab" id="tab-in-4" aria-selected="false" aria-controls="panel-4" type="button">Sign in</button>
+      <button class="tab" role="tab" id="tab-up-4" aria-selected="true" aria-controls="panel-4" type="button">Create account</button>
+    </div>
+    <div class="dialog__body" id="panel-4" role="tabpanel" aria-labelledby="tab-up-4">
+      <div class="field">
+        <label class="field__label" for="h-4">Handle</label>
+        <input class="input" id="h-4" name="handle" autocomplete="username" maxlength="16" value="pip">
+      </div>
+      <div class="field">
+                  <label class="field__label" for="p-4">Password</label>
+          <input class="input" id="p-4" name="password" type="text" autocomplete="new-password" value="1234" aria-invalid="true" aria-describedby="p-4-err">
+          <button class="button button--ghost field__toggle" type="button" aria-pressed="true" aria-controls="p-4">Hide</button>
+                <span class="field__error" id="p-4-err" role="alert">Use at least 8 characters</span>
+      </div>
+      <div class="field">
+        <label class="field__label" for="p2-4">Repeat password</label>
+        <input class="input" id="p2-4" name="confirm" type="text" autocomplete="new-password" value="12345" aria-invalid="true" aria-describedby="p2-4-err">
+        <span class="field__error" id="p2-4-err" role="alert">The passwords do not match</span>
+      </div>
+      <div class="narrow-actions">
+        <button class="button button--primary" type="submit">Create account</button>
+      </div>
+    </div>
+    <div class="divider">or</div>
+    <button class="button" type="button">Play as guest</button>
+    <p class="status-line">Show is on, so what you typed is what the server saw.</p>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-gate-submitting"><h2>1e · Gate — submitting</h2>
+<p class="note">Every control is disabled while the request is in flight, so a double-click cannot register twice. The primary button keeps its label — a button that changes its own words on every state change teaches nobody to re-read it — and the row beneath says what is happening and is a live region.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-busy="true" aria-labelledby="gate-title-5">
+    <div class="brand">
+      <div class="brand__name" id="gate-title-5">SlopStory</div>
+      <div class="brand__tag">Fernhollow Glade · a world with other people in it</div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Choose how to enter">
+      <button class="tab" role="tab" id="tab-in-5" aria-selected="true" aria-controls="panel-5" type="button" disabled>Sign in</button>
+      <button class="tab" role="tab" id="tab-up-5" aria-selected="false" aria-controls="panel-5" type="button" disabled>Create account</button>
+    </div>
+    <div class="dialog__body" id="panel-5" role="tabpanel" aria-labelledby="tab-in-5">
+      <div class="field">
+        <label class="field__label" for="h-5">Handle</label>
+        <input class="input" id="h-5" name="handle" autocomplete="username" maxlength="16" value="pip" disabled>
+      </div>
+      <div class="field">
+                  <label class="field__label" for="p-5">Password</label>
+          <input class="input" id="p-5" name="password" type="password" autocomplete="current-password" disabled>
+          <button class="button button--ghost field__toggle" type="button" disabled>Show</button>
+              </div>
+      <div class="narrow-actions">
+        <button class="button button--primary" type="button" aria-disabled="true">Sign in</button>
+      </div>
+      <p class="status-line" role="status">Signing in…</p>
+    </div>
+    <div class="divider">or</div>
+    <button class="button" type="button" disabled>Play as guest</button>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-gate-error"><h2>1f · Gate — the server could not be reached</h2>
+<p class="note">There is no world to fall back to, so the screen says which fact it is missing and offers the same button again. Nothing typed is lost, and the guest path stays live: if the account service is down, a visitor can still see the game.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gate-title-6">
+    <div class="brand">
+      <div class="brand__name" id="gate-title-6">SlopStory</div>
+      <div class="brand__tag">Fernhollow Glade · a world with other people in it</div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Choose how to enter">
+      <button class="tab" role="tab" id="tab-in-6" aria-selected="true" aria-controls="panel-6" type="button">Sign in</button>
+      <button class="tab" role="tab" id="tab-up-6" aria-selected="false" aria-controls="panel-6" type="button">Create account</button>
+    </div>
+    <div class="dialog__body" id="panel-6" role="tabpanel" aria-labelledby="tab-in-6">
+      <span class="pill pill--bad" style="margin-bottom:var(--space-4)"><span class="pill__dot"></span>Cannot reach the server</span>
+      <div class="field">
+        <label class="field__label" for="h-6">Handle</label>
+        <input class="input" id="h-6" name="handle" autocomplete="username" maxlength="16" value="pip">
+      </div>
+      <div class="field">
+                  <label class="field__label" for="p-6">Password</label>
+          <input class="input" id="p-6" name="password" type="password" autocomplete="current-password">
+          <button class="button button--ghost field__toggle" type="button" aria-pressed="false" aria-controls="p-6">Show</button>
+              </div>
+      <div class="narrow-actions">
+        <button class="button button--primary" type="submit">Try again</button>
+      </div>
+      <p class="status-line" role="alert">The server did not answer. Try again, or play as guest.</p>
+    </div>
+    <div class="divider">or</div>
+    <button class="button" type="button">Play as guest</button>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-gate-throttled"><h2>1g · Gate — rate limited</h2>
+<p class="note">The per-IP throttle (PRD #48 requirement 9) says what it is doing and how long it lasts, in seconds that count down on the client, so a locked-out player is not left guessing. The dialog keeps its fields; the wait is the only thing that changes.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gate-title-7">
+    <div class="brand">
+      <div class="brand__name" id="gate-title-7">SlopStory</div>
+      <div class="brand__tag">Fernhollow Glade · a world with other people in it</div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Choose how to enter">
+      <button class="tab" role="tab" id="tab-in-7" aria-selected="true" aria-controls="panel-7" type="button">Sign in</button>
+      <button class="tab" role="tab" id="tab-up-7" aria-selected="false" aria-controls="panel-7" type="button">Create account</button>
+    </div>
+    <div class="dialog__body" id="panel-7" role="tabpanel" aria-labelledby="tab-in-7">
+      <span class="pill pill--warn" style="margin-bottom:var(--space-4)"><span class="pill__dot"></span>Wait 42s</span>
+      <div class="field">
+        <label class="field__label" for="h-7">Handle</label>
+        <input class="input" id="h-7" name="handle" autocomplete="username" maxlength="16" value="pip" disabled>
+      </div>
+      <div class="field">
+                  <label class="field__label" for="p-7">Password</label>
+          <input class="input" id="p-7" name="password" type="password" autocomplete="current-password" disabled>
+          <button class="button button--ghost field__toggle" type="button" disabled>Show</button>
+              </div>
+      <div class="narrow-actions">
+        <button class="button button--primary" type="button" aria-disabled="true">Sign in</button>
+      </div>
+      <p class="status-line" role="alert">Too many attempts. You can try again in 42 seconds.</p>
+    </div>
+    <div class="divider">or</div>
+    <button class="button" type="button">Play as guest</button>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-gate-contrast"><h2>1h · Gate — high-contrast skin</h2>
+<p class="note">The same dialog under <span class="label">data-skin="high-contrast"</span>: opaque ink surfaces, pure-white text, inner white lines instead of bevels. The focus ring below is on the primary button, drawn as a cyan ring on an ink ring so it holds on both the gold fill and the panel.</p>
+<div class="stage" data-skin="high-contrast">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="gate-title-8">
+    <div class="brand">
+      <div class="brand__name" id="gate-title-8">SlopStory</div>
+      <div class="brand__tag">Fernhollow Glade · a world with other people in it</div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Choose how to enter">
+      <button class="tab" role="tab" id="tab-in-8" aria-selected="true" aria-controls="panel-8" type="button">Sign in</button>
+      <button class="tab" role="tab" id="tab-up-8" aria-selected="false" aria-controls="panel-8" type="button">Create account</button>
+    </div>
+    <div class="dialog__body" id="panel-8" role="tabpanel" aria-labelledby="tab-in-8">
+      <div class="field">
+        <label class="field__label" for="h-8">Handle</label>
+        <input class="input" id="h-8" name="handle" autocomplete="username" maxlength="16" placeholder="pip">
+      </div>
+      <div class="field">
+                  <label class="field__label" for="p-8">Password</label>
+          <input class="input" id="p-8" name="password" type="password" autocomplete="current-password">
+          <button class="button button--ghost field__toggle" type="button" aria-pressed="false" aria-controls="p-8">Show</button>
+              </div>
+      <div class="narrow-actions">
+        <button class="button button--primary" type="submit" style="outline:var(--border-1) solid var(--state-focus);outline-offset:2px;box-shadow:0 0 0 4px var(--border-ink)">Sign in</button>
+      </div>
+    </div>
+    <div class="divider">or</div>
+    <button class="button" type="button">Play as guest</button>
+  </div>
+</div>
+</section>
+
+<!-- ============================ 2. CHARACTER CREATION ============================ -->
+
+<section class="state" id="state-create"><h2>2 · Character creation — the normal view</h2>
+<p class="note">Reached once, from the gate, after an account exists. The name is chosen here and nowhere else in the world: the tag over the head, the roster row and the Continue screen all read it back. Two columns, because the screen's job is a promise — <em>this is who you will be</em> — and the only honest way to say it is to show the body.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog dialog--wide" role="dialog" aria-modal="true" aria-labelledby="cc-title-1">
+    <div class="dialog__title" id="cc-title-1">Name your character</div>
+    <div class="dialog__sub">Every player will read this over your head · one character per account</div>
+    <div class="dialog__body" style="display:flex;gap:var(--space-6)">
+      <div style="flex:1 1 auto">
+        <div class="field">
+          <label class="field__label" for="n-1">Character name</label>
+          <input class="input" id="n-1" name="name" maxlength="12" value="Pip" aria-describedby="n-1-hint">
+          <span class="field__hint" id="n-1-hint">2-12 letters, numbers, apostrophe, dash · 9 characters left</span>
+        </div>
+        <span class="field__label" style="display:block;margin-bottom:var(--space-2)">Look</span>
+        <div class="looks" role="radiogroup" aria-label="Starting look">
+          <label class="look look--checked"><input type="radio" name="look" value="1" checked>
+            <span class="sprite sprite-hero--idle_0" style="position:static"></span>
+            <span class="look__name">Hollow</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look" value="2">
+            <span class="sprite sprite-hero--idle_0 sprite--look-2" style="position:static"></span>
+            <span class="look__name">Vesper</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look" value="3">
+            <span class="sprite sprite-hero--idle_0 sprite--look-3" style="position:static"></span>
+            <span class="look__name">Ember</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look" value="4">
+            <span class="sprite sprite-hero--idle_0 sprite--look-4" style="position:static"></span>
+            <span class="look__name">Ash</span><span class="look__state">Chosen</span></label>
+        </div>
+      </div>
+      <div style="flex:0 0 calc(var(--tile) * 6);text-align:center">
+        <div style="position:relative;height:calc(var(--tile) * 4);background:var(--surface-sunken);box-shadow:var(--elevation-inset)">
+          <div class="sprite sprite-hero--idle_0" style="left:calc(50% - var(--sprite-w) / 2);bottom:var(--space-4)"></div>
+          <div class="shadow" style="left:50%;bottom:calc(var(--space-4) - 2px)"></div>
+          <span class="nametag nametag--local" style="left:50%;bottom:calc(var(--space-4) + var(--sprite-h) + var(--nametag-gap))">Pip</span>
+        </div>
+        <p class="field__hint" style="margin-top:var(--space-2);text-align:center">As other players see you</p>
+      </div>
+    </div>
+    <div class="dialog__foot">
+      <span class="field__hint">Your name cannot be changed later</span>
+      <div class="foot-links">
+        <button class="link" type="button">Not me — go back</button>
+        <button class="button button--primary" type="submit">Enter Fernhollow Glade</button>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-create-empty"><h2>2b · Character creation — nothing typed</h2>
+<p class="note">The empty state is the honest one: the CTA is disabled, its label still says where it goes, and the hint says what is missing rather than leaving a grey button unexplained. The preview shows an unlabelled body, because there is no name to print yet.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog dialog--wide" role="dialog" aria-modal="true" aria-labelledby="cc-title-2">
+    <div class="dialog__title" id="cc-title-2">Name your character</div>
+    <div class="dialog__sub">Every player will read this over your head · one character per account</div>
+    <div class="dialog__body" style="display:flex;gap:var(--space-6)">
+      <div style="flex:1 1 auto">
+        <div class="field">
+          <label class="field__label" for="n-2">Character name</label>
+          <input class="input" id="n-2" name="name" maxlength="12" placeholder="Pip" aria-describedby="n-2-hint">
+          <span class="field__hint" id="n-2-hint">2-12 letters, numbers, apostrophe, dash</span>
+        </div>
+        <span class="field__label" style="display:block;margin-bottom:var(--space-2)">Look</span>
+        <div class="looks" role="radiogroup" aria-label="Starting look">
+          <label class="look look--checked"><input type="radio" name="look2" value="1" checked>
+            <span class="sprite sprite-hero--idle_0" style="position:static"></span>
+            <span class="look__name">Hollow</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look2" value="2">
+            <span class="sprite sprite-hero--idle_0 sprite--look-2" style="position:static"></span>
+            <span class="look__name">Vesper</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look2" value="3">
+            <span class="sprite sprite-hero--idle_0 sprite--look-3" style="position:static"></span>
+            <span class="look__name">Ember</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look2" value="4">
+            <span class="sprite sprite-hero--idle_0 sprite--look-4" style="position:static"></span>
+            <span class="look__name">Ash</span><span class="look__state">Chosen</span></label>
+        </div>
+      </div>
+      <div style="flex:0 0 calc(var(--tile) * 6);text-align:center">
+        <div style="position:relative;height:calc(var(--tile) * 4);background:var(--surface-sunken);box-shadow:var(--elevation-inset)">
+          <div class="sprite sprite-hero--idle_0" style="left:calc(50% - var(--sprite-w) / 2);bottom:var(--space-4)"></div>
+          <div class="shadow" style="left:50%;bottom:calc(var(--space-4) - 2px)"></div>
+        </div>
+        <p class="field__hint" style="margin-top:var(--space-2);text-align:center">As other players see you</p>
+      </div>
+    </div>
+    <div class="dialog__foot">
+      <span class="field__hint">Type a name to continue</span>
+      <div class="foot-links">
+        <button class="link" type="button">Not me — go back</button>
+        <button class="button button--primary" type="button" disabled>Enter Fernhollow Glade</button>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-create-taken"><h2>2c · Character creation — name refused</h2>
+<p class="note">The PRD's exact words, printed where the name was typed, on the field, with <code>role="alert"</code>, and focus returned to the input. The look stays chosen: a refused name is not a reason to redo something that worked.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog dialog--wide" role="dialog" aria-modal="true" aria-labelledby="cc-title-3">
+    <div class="dialog__title" id="cc-title-3">Name your character</div>
+    <div class="dialog__sub">Every player will read this over your head · one character per account</div>
+    <div class="dialog__body" style="display:flex;gap:var(--space-6)">
+      <div style="flex:1 1 auto">
+        <div class="field">
+          <label class="field__label" for="n-3">Character name</label>
+          <input class="input" id="n-3" name="name" maxlength="12" value="Pip" aria-invalid="true" aria-describedby="n-3-err">
+          <span class="field__error" id="n-3-err" role="alert">That name is taken</span>
+        </div>
+        <span class="field__label" style="display:block;margin-bottom:var(--space-2)">Look</span>
+        <div class="looks" role="radiogroup" aria-label="Starting look">
+          <label class="look"><input type="radio" name="look3" value="1">
+            <span class="sprite sprite-hero--idle_0" style="position:static"></span>
+            <span class="look__name">Hollow</span><span class="look__state">Chosen</span></label>
+          <label class="look look--checked"><input type="radio" name="look3" value="2" checked>
+            <span class="sprite sprite-hero--idle_0 sprite--look-2" style="position:static"></span>
+            <span class="look__name">Vesper</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look3" value="3">
+            <span class="sprite sprite-hero--idle_0 sprite--look-3" style="position:static"></span>
+            <span class="look__name">Ember</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look3" value="4">
+            <span class="sprite sprite-hero--idle_0 sprite--look-4" style="position:static"></span>
+            <span class="look__name">Ash</span><span class="look__state">Chosen</span></label>
+        </div>
+      </div>
+      <div style="flex:0 0 calc(var(--tile) * 6);text-align:center">
+        <div style="position:relative;height:calc(var(--tile) * 4);background:var(--surface-sunken);box-shadow:var(--elevation-inset)">
+          <div class="sprite sprite-hero--idle_0 sprite--look-2" style="left:calc(50% - var(--sprite-w) / 2);bottom:var(--space-4)"></div>
+          <div class="shadow" style="left:50%;bottom:calc(var(--space-4) - 2px)"></div>
+          <span class="nametag nametag--local" style="left:50%;bottom:calc(var(--space-4) + var(--sprite-h) + var(--nametag-gap))">Pip</span>
+        </div>
+        <p class="field__hint" style="margin-top:var(--space-2);text-align:center">As other players see you</p>
+      </div>
+    </div>
+    <div class="dialog__foot">
+      <span class="field__hint">Pick another name — the look is kept</span>
+      <div class="foot-links">
+        <button class="link" type="button">Not me — go back</button>
+        <button class="button button--primary" type="submit">Enter Fernhollow Glade</button>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-create-submitting"><h2>2d · Character creation — reserving the name</h2>
+<p class="note">While the request is in flight the CTA keeps its label and the row beneath says what is happening. This is the one moment the world is not already running behind the scrim: the room has not been joined yet, so the scrim sits over the plain world, not over other players.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog dialog--wide" role="dialog" aria-modal="true" aria-busy="true" aria-labelledby="cc-title-4">
+    <div class="dialog__title" id="cc-title-4">Name your character</div>
+    <div class="dialog__sub">Every player will read this over your head · one character per account</div>
+    <div class="dialog__body" style="display:flex;gap:var(--space-6)">
+      <div style="flex:1 1 auto">
+        <div class="field">
+          <label class="field__label" for="n-4">Character name</label>
+          <input class="input" id="n-4" name="name" maxlength="12" value="Pip" disabled>
+        </div>
+        <span class="field__label" style="display:block;margin-bottom:var(--space-2)">Look</span>
+        <div class="looks" role="radiogroup" aria-label="Starting look">
+          <label class="look look--checked"><input type="radio" name="look4" value="1" checked disabled>
+            <span class="sprite sprite-hero--idle_0" style="position:static"></span>
+            <span class="look__name">Hollow</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look4" value="2" disabled>
+            <span class="sprite sprite-hero--idle_0 sprite--look-2" style="position:static"></span>
+            <span class="look__name">Vesper</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look4" value="3" disabled>
+            <span class="sprite sprite-hero--idle_0 sprite--look-3" style="position:static"></span>
+            <span class="look__name">Ember</span><span class="look__state">Chosen</span></label>
+          <label class="look"><input type="radio" name="look4" value="4" disabled>
+            <span class="sprite sprite-hero--idle_0 sprite--look-4" style="position:static"></span>
+            <span class="look__name">Ash</span><span class="look__state">Chosen</span></label>
+        </div>
+      </div>
+      <div style="flex:0 0 calc(var(--tile) * 6);text-align:center">
+        <div style="position:relative;height:calc(var(--tile) * 4);background:var(--surface-sunken);box-shadow:var(--elevation-inset)">
+          <div class="sprite sprite-hero--idle_0" style="left:calc(50% - var(--sprite-w) / 2);bottom:var(--space-4)"></div>
+          <div class="shadow" style="left:50%;bottom:calc(var(--space-4) - 2px)"></div>
+          <span class="nametag nametag--local" style="left:50%;bottom:calc(var(--space-4) + var(--sprite-h) + var(--nametag-gap))">Pip</span>
+        </div>
+        <p class="field__hint" style="margin-top:var(--space-2);text-align:center">As other players see you</p>
+      </div>
+    </div>
+    <div class="dialog__foot">
+      <span class="field__hint" role="status">Reserving Pip…</span>
+      <div class="foot-links">
+        <button class="link" type="button" disabled>Not me — go back</button>
+        <button class="button button--primary" type="button" aria-disabled="true">Enter Fernhollow Glade</button>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ============================ 3. CONTINUE ============================ -->
+
+<section class="state" id="state-continue"><h2>3 · Continue — a returning account (the normal view)</h2>
+<p class="note">This browser's cookie names an account that already has a character, so there is no form at all: the screen is the character, at its real size, with its real numbers. One button does the whole thing. Sign out is a text link, not a button, so it cannot be confused with the way in.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="co-title-1">
+    <div class="dialog__title" id="co-title-1">Welcome back, Pip</div>
+    <div class="dialog__sub">Signed in as pip</div>
+    <div class="dialog__body" style="display:flex;gap:var(--space-6);align-items:flex-end">
+      <div style="flex:0 0 calc(var(--tile) * 4);text-align:center">
+        <div style="position:relative;height:calc(var(--tile) * 4);background:var(--surface-sunken);box-shadow:var(--elevation-inset)">
+          <div class="sprite sprite-hero--idle_0" style="left:calc(50% - var(--sprite-w) / 2);bottom:var(--space-4)"></div>
+          <div class="shadow" style="left:50%;bottom:calc(var(--space-4) - 2px)"></div>
+          <span class="nametag nametag--local" style="left:50%;bottom:calc(var(--space-4) + var(--sprite-h) + var(--nametag-gap))">Pip</span>
+        </div>
+      </div>
+      <div style="flex:1 1 auto">
+        <div class="stats">
+          <span class="label">Level</span><span style="color:var(--accent-gold)">4</span>
+          <span class="label">HP</span><span>72 / 72</span>
+          <span class="label">EXP</span><span>410 / 900</span>
+          <span class="label">Map</span><span>Fernhollow Glade</span>
+          <span class="label">Channel</span><span>2</span>
+        </div>
+        <p class="field__hint" style="margin-top:var(--space-3)">Last seen 9 hours ago · your place on the map is where you left it</p>
+      </div>
+    </div>
+    <div class="dialog__foot">
+      <button class="link" type="button">Sign in as someone else</button>
+      <button class="button button--primary" type="submit">Continue as Pip</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-continue-loading"><h2>3b · Continue — loading the character</h2>
+<p class="note">The character row is skeletoned until the server answers, including the greeting: the name is the one thing this screen must not guess. Continue is disabled while loading so a fast <span class="kbd">Enter</span> cannot join the room twice.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="co-title-2">
+    <div class="dialog__title" id="co-title-2"><span class="skeleton" style="display:inline-block;width:calc(var(--tile) * 5);height:var(--text-lg);vertical-align:bottom">welcome back</span></div>
+    <div class="dialog__sub"><span class="skeleton" style="display:inline-block;width:calc(var(--tile) * 3);height:var(--text-2xs);vertical-align:bottom">signed in</span></div>
+    <div class="dialog__body" style="display:flex;gap:var(--space-6);align-items:flex-end">
+      <div style="flex:0 0 calc(var(--tile) * 4);text-align:center">
+        <div style="position:relative;height:calc(var(--tile) * 4);background:var(--surface-sunken);box-shadow:var(--elevation-inset)">
+          <div class="sprite sprite-hero--idle_0" style="left:calc(50% - var(--sprite-w) / 2);bottom:var(--space-4);opacity:.4"></div>
+          <div class="shadow" style="left:50%;bottom:calc(var(--space-4) - 2px)"></div>
+        </div>
+      </div>
+      <div style="flex:1 1 auto">
+        <div class="roster" style="display:grid;gap:var(--space-2)">
+          <div class="stats">
+            <span class="label">Level</span><span class="skeleton" style="display:inline-block;width:calc(var(--tile) * 2);height:var(--text-xs)">4</span>
+            <span class="label">HP</span><span class="skeleton" style="display:inline-block;width:calc(var(--tile) * 3);height:var(--text-xs)">72 / 72</span>
+            <span class="label">EXP</span><span class="skeleton" style="display:inline-block;width:calc(var(--tile) * 4);height:var(--text-xs)">410 / 900</span>
+            <span class="label">Map</span><span class="skeleton" style="display:inline-block;width:calc(var(--tile) * 5);height:var(--text-xs)">Fernhollow Glade</span>
+          </div>
+        </div>
+        <p class="field__hint" role="status" style="margin-top:var(--space-3)">Loading your character…</p>
+      </div>
+    </div>
+    <div class="dialog__foot">
+      <button class="link" type="button">Sign in as someone else</button>
+      <button class="button button--primary" type="button" disabled>Continue</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-continue-error"><h2>3c · Continue — the session no longer stands</h2>
+<p class="note">The cookie is there but the account behind it is not (a server restart wiped an in-process row, or the account was created on another instance). This is not an error the player caused, so the screen does not blame them and does not offer a Retry that would fail the same way: it offers the two ways forward, and neither loses the visit.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="co-title-3">
+    <div class="dialog__title" id="co-title-3">That character is gone</div>
+    <div class="dialog__sub">Signed in as pip</div>
+    <div class="dialog__body">
+      <span class="pill pill--bad" style="margin-bottom:var(--space-4)"><span class="pill__dot"></span>No character found</span>
+      <p style="font-size:var(--text-sm);color:var(--text-secondary);max-width:52ch;margin:0">
+        This browser is signed in as <strong>pip</strong>, but that account has no character on this server.
+        You can make one, or play as a guest while you decide.
+      </p>
+    </div>
+    <div class="dialog__foot">
+      <button class="button" type="button">Play as guest</button>
+      <button class="button button--primary" type="submit">Create a character</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ============================ 4. ONE SESSION ============================ -->
+
+<section class="state" id="state-kicked"><h2>4 · One session per account — signed in somewhere else</h2>
+<p class="note">The same account signed in from a second browser, so this socket was closed within a second and its input has been ignored since. The world behind is <strong>frozen</strong>, not dimmed-and-live: it is a picture of a game you are no longer in, and the dialog says so. One button, focused on arrival, and it is the only thing that can happen — the player has to acknowledge that someone else is wearing their name.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini" style="filter:saturate(.35) brightness(.8)">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--hurt_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="kick-title" aria-describedby="kick-body">
+    <div class="dialog__title" id="kick-title">Signed in somewhere else</div>
+    <div class="dialog__sub">Pip · Fernhollow Glade · channel 2</div>
+    <div class="dialog__body">
+      <p style="font-size:var(--text-sm);color:var(--text-secondary);max-width:52ch;margin:0" id="kick-body">
+        Your account signed in from another browser, so this tab is no longer playing. Anything you press here does nothing. Your progress was saved before the connection closed.
+      </p>
+    </div>
+    <div class="dialog__foot">
+      <span class="field__hint">Nothing on this screen will move you again</span>
+      <button class="button button--primary" type="button" style="outline:var(--border-1) solid var(--state-focus);outline-offset:2px;box-shadow:0 0 0 4px var(--border-ink)">Play here instead</button>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-guest"><h2>5 · The other path — a guest, for comparison</h2>
+<p class="note">What the guest gets: the same world, the same HUD, and two words that are not a colour. The tag over the head and the roster row both read <strong>· Guest</strong> in <code>--text-muted</code>, so a guest and a signed-in character cannot be confused even where a tunic colour would be ambiguous — and a guest never carries the gold that marks a character. This is the state requirement 8 asks for.</p>
+<div class="stage" data-skin="day">
+  <div class="world-mini">
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div><div class="pxl pxl--pxl-far"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div><div class="pxl pxl--pxl-mid"></div></div>
+    <div class="pxl-row" style="bottom:96px"><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div><div class="pxl pxl--pxl-near"></div></div>
+    <div class="ground" style="bottom:0;left:0;width:1920px;height:96px"></div>
+    <div class="sprite sprite-hero--idle_0" style="left:320px;bottom:96px"></div>
+    <div class="shadow" style="left:336px;bottom:96px"></div>
+    <span class="nametag nametag--remote" style="left:336px;bottom:156px">Nim <span class="nametag__kind">· Guest</span></span>
+    <div class="sprite sprite-hero--walk_2_contact sprite--look-3" style="left:560px;bottom:96px"></div>
+    <div class="shadow" style="left:576px;bottom:96px"></div>
+    <span class="nametag nametag--local" style="left:576px;bottom:156px">Pip</span>  </div>
+  <div class="hud-anchor hud-right" style="position:absolute;top:var(--space-4);right:var(--space-4);display:flex;flex-direction:column;align-items:flex-end;gap:var(--space-2);z-index:5">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/64 · Ch 2</span>
+      <div class="roster" style="display:flex;flex-direction:column;gap:var(--space-1);margin-top:var(--space-1)">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--hero-look-3-tunic)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Nim · Guest</span>
+      </div>
+    </div>
+  </div>
+  <div class="hud-anchor panel" style="position:absolute;bottom:var(--space-4);right:var(--space-4);z-index:5">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--hero-look-3-tunic)"></span>Pip · Lvl 4</div>
+  </div>
+  <div class="hud-anchor panel" style="position:absolute;bottom:var(--space-4);left:var(--space-4);z-index:5">
+    <span class="label">Guest</span>
+    <div style="font-size:var(--text-xs);color:var(--text-secondary);letter-spacing:var(--tracking-label);max-width:calc(var(--tile) * 9)">
+      <span class="kbd">C</span> Channels · your name and level go when this tab closes.
+    </div>
+  </div>
+</div>
+</section>
+
+<script>
+  /* Screenshot hook only: ?state=<id> leaves one stage on the page, so the headless
+     shell renders exactly 1280 x 704 of it. Not part of the design. */
+  const want = new URLSearchParams(location.search).get('state');
+  if (want) {
+    document.querySelectorAll('section.state').forEach((s) => { if (s.id !== want) s.remove(); });
+    document.body.classList.add('single');
+    document.title = document.title + ' · ' + want;
+  }
+</script>
+</body>
+</html>
