@@ -145,6 +145,45 @@
   --mob-accent: #8FE0E0;     /* eyes, ridge: 10.0:1 on panel, 8.9:1 on the scrim over sky */
   --mob-eye: #FFF7E8;        /* 3.8:1 on --mob-body */
 
+  /* ---- hero: the player body's own palette (PRD #25 Q3). The identity colour is the
+   * tunic; the ink ring is the bitmap's own outer row/column, same rule as the mob.
+   * Blue is deliberate: it is neither gold (you, on the HUD) nor lilac (a remote on the
+   * HUD today) nor teal (a mob) nor green (the ground), so the hero never reads as
+   * chrome, as a crowd member or as scenery. ---- */
+  --hero-hair: #6E4830;        /* 2.3:1 against the ink ring, 5.1:1 against the skin it borders */
+  --hero-skin: #F2C6A0;
+  --hero-tunic: #3E7AC4;        /* the body's identity colour */
+  --hero-tunic-dark: #2A5590;   /* belt and hem, interior shading only */
+  --hero-trousers: #4A5680;    /* 2.6:1 against the ink ring */
+  --hero-boots: #6B4A30;         /* 2.3:1 against the ink ring; boots are the darkest interior fill */
+
+  /* ---- parallax layers (PRD #25 Q4): atmospheric perspective, so each further layer
+   * moves toward the sky in hue, loses saturation and loses internal contrast. The
+   * near band is the darkest thing in the sky area; the far ridge is the palest. ---- */
+  --pxl-far: #5E93BC;           /* 1.95:1 against --world-sky-high: haze that is still a silhouette.
+                               * Lighter than this and the layer disappears into the sky (measured on the render). */
+  --pxl-far-hi: #93C0D8;        /* 1.69:1 against --pxl-far: the sunlit crest, one step, no more */
+  --pxl-mid: #477783;           /* 2.21:1 against the sky, 1.51:1 against the far ridge: nearer, darker, less blue */
+  --pxl-mid-hi: #6FA3AC;          /* 1.77:1 against --pxl-mid */
+  --pxl-near: #28513F;          /* 3.99:1 against the sky, 2.07:1 against the mid ridge: the darkest thing above the ground */
+  --pxl-near-hi: #46795F;         /* 1.78:1 against --pxl-near */
+  --pxl-trunk: #46342A;
+  --pxl-fore: #24562A;          /* foreground silhouette: 3.83:1 against the sky, 3.46:1 against the grass it
+                               * sits in front of -- it must beat both or it reads as part of the ground */
+
+  /* ---- sprite geometry (PRD #25 Q3): the hero's SOURCE canvas is 16 x 28 px, so it
+   * draws 32 x 56 CSS px -- one tile wide, one tile plus a half tall. The simulated
+   * box stays 24 x 48 (PLAYER_W/H): the art overhangs 4px each side and 8px above the
+   * head, feet on the box baseline. Anchor is bottom-centre, always. ---- */
+  --sprite-w: 32px;             /* 16 src px */
+  --sprite-h: 56px;             /* 28 src px */
+  --sprite-anchor: bottom center;
+  --mob-src: 16px;              /* the mob's source canvas is 16 x 16 = --mob-w x --mob-h */
+  --shadow-w: 24px;             /* the era's drop shadow: an ellipse under the feet */
+  --shadow-h: 6px;
+  --shadow-color: rgba(23, 16, 41, 0.42);
+  --nametag-gap: 4px;           /* source px between the sprite head and the tag */
+
   color-scheme: dark;
 }
 
@@ -162,6 +201,17 @@
   --world-loam: #4A3A4F;
   --world-loam-light: #63506A;
   --world-loam-dark: #2E2438;
+  /* Dusk: the sky is dark, so the bands are its darker cousins -- silhouettes against
+   * the last light. Each nearer band is measurably darker than the last against the
+   * dusk sky (1.17 / 1.33 / 1.58), which keeps the depth order the day skin has. */
+  --pxl-far: #283154;
+  --pxl-far-hi: #3A4570;
+  --pxl-mid: #1E2942;
+  --pxl-mid-hi: #2C3A5C;
+  --pxl-near: #141B2B;
+  --pxl-near-hi: #1F2942;
+  --pxl-trunk: #10151F;
+  --pxl-fore: #101F18;
 }
 
 /* High-contrast skin: an accessibility variant, not a theme for looks. Panels go
@@ -315,11 +365,20 @@ canvas,
  * bar over a body stays a shape and does not compete with a nameplate. */
 .meter--sm { height: var(--meter-h-sm); box-shadow: none; }
 
-.meter__fill { height: 100%; }
+.meter__fill { display: block; height: 100%; }
 .meter__fill--hp { background: var(--meter-hp); }
 .meter__fill--hp-low { background: var(--meter-hp-low); }
 .meter__fill--mp { background: var(--meter-mp); }
 .meter__fill--xp { background: var(--meter-xp); }
+
+/* Population states: a meter that reports how full a *container* is (a channel, a
+ * queue) takes its colour from the same three state roles its pill uses, so "how full"
+ * is never carried by the bar's length alone (WCAG 1.4.1 Use of Color). A stale meter
+ * -- a number the client can no longer trust -- is skeleton grey, never a state colour. */
+.meter__fill--open { background: var(--state-success); }
+.meter__fill--busy { background: var(--state-warning); }
+.meter__fill--full { background: var(--state-danger); }
+.meter__fill--stale { background: var(--skeleton); }
 .meter__value {
   position: absolute;
   inset: 0;
@@ -535,3 +594,71 @@ canvas,
 @media (prefers-reduced-motion: reduce) {
   .skeleton { animation: none; background: var(--skeleton-hi); }
 }
+
+/* ---- sprite: a hero or mob frame drawn from the atlas at its source size x 2. The
+ * frame art carries its own ink ring, so there is no border here; scaleX is the only
+ * facing transform (never a re-authored left set). ---- */
+.sprite {
+  position: absolute;
+  width: var(--sprite-w);
+  height: var(--sprite-h);
+  image-rendering: pixelated;
+  transform-origin: var(--sprite-anchor);
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+
+.sprite--mob { width: var(--mob-w); height: var(--mob-h); }
+/* One drawn facing, mirrored for the other (PRD #25 Q3). No vertical flip. */
+.sprite--left { transform: scaleX(-1); }
+
+/* The era's drop shadow: an ink ellipse on the ground under the feet, not under the
+ * body. It is what stops a jumping sprite from looking like a sticker floating in the
+ * sky. Fixed width: it does not squash with jump height in step 4 (see the spec). */
+.shadow {
+  position: absolute;
+  width: var(--shadow-w);
+  height: var(--shadow-h);
+  background: var(--shadow-color);
+  border-radius: 50%;
+  transform: translateX(-50%);
+}
+
+/* ---- parallax layer: a .pxl-row is one depth band, translated by camera x x its
+ * scroll factor (far 0.15 / mid 0.35 / near 0.6 / world 1 / fore 1.3); the .pxl strips
+ * inside it are the authored artwork, laid side by side so the band tiles. In the client
+ * this is a TilemapGPULayer / SpriteGPULayer with a per-member scroll factor -- the
+ * factors are the same numbers either way. ---- */
+.pxl-row {
+  position: absolute;
+  left: 0;
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.pxl {
+  background-origin: border-box;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+/* ---- nametag: the era's bare tag -- the name itself, ink-haloed, no panel box. A
+ * crowd of 64 boxed tags reads as a spreadsheet; bare text with a hard ink halo reads
+ * as the world's own type. Identity colour tells you and a stranger apart. ---- */
+.nametag {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  white-space: nowrap;
+  text-shadow:
+    1px 0 0 var(--border-ink), -1px 0 0 var(--border-ink),
+    0 1px 0 var(--border-ink), 0 -1px 0 var(--border-ink),
+    1px 1px 0 var(--border-ink), -1px 1px 0 var(--border-ink),
+    1px -1px 0 var(--border-ink), -1px -1px 0 var(--border-ink),
+    2px 2px 0 var(--border-ink);
+}
+
+.nametag--local { color: var(--nameplate-local); }
+.nametag--remote { color: var(--nameplate-remote); }
