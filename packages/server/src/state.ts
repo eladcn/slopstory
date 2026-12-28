@@ -1,11 +1,21 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
 
-/** Wire state only: the simulation lives server-side in MapRoom. */
+/** The only client→server message. The server owns wire shapes; shared has no runtime deps. */
+export const MoveInputSchema = schema({ moveX: t.number(), jump: t.boolean() }, 'MoveInput');
+export type MoveInputSchema = SchemaType<typeof MoveInputSchema>;
+
+/**
+ * Wire state only: the simulation lives server-side in MapRoom. Everything `stepPlayer` integrates is
+ * published, so a client rollback has a full restore point (`onGround` adopted verbatim, numbers smoothed).
+ */
 export const Player = schema(
   {
     x: t.number(),
     y: t.number(),
+    vx: t.number(),
+    vy: t.number(),
     facing: t.number(),
+    onGround: t.boolean(),
     anim: t.string(),
   },
   'Player',

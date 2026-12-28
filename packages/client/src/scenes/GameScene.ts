@@ -10,6 +10,7 @@ import {
 } from '@slopstory/shared';
 import Phaser from 'phaser';
 import { installDevtools } from '../devtools';
+import { createPrediction, type Prediction } from '../prediction';
 import { token, tokenColor } from '../tokens';
 
 interface NetPlayer {
@@ -22,9 +23,10 @@ interface NetPlayer {
 export class GameScene extends Phaser.Scene {
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private room?: Room;
+  private prediction?: Prediction;
+  private predicted = false;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
-  private lastSent = '';
 
   constructor() {
     super('game');
@@ -48,6 +50,9 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.room = room;
+    const prediction = createPrediction(room);
+    prediction.attach();
+    this.prediction = prediction;
 
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.keys = this.input.keyboard!.addKeys('A,D,W,S') as Record<
@@ -57,37 +62,45 @@ export class GameScene extends Phaser.Scene {
 
     room.onLeave(() => this.showDisconnect());
 
-    if (import.meta.env.DEV) installDevtools(room, () => room.state.players.get(room.sessionId));
+    if (import.meta.env.DEV) installDevtools(room, prediction);
   }
 
   update(): void {
     const room = this.room;
-    if (!room) return;
+    const prediction = this.prediction;
+    if (!room || !prediction) return;
+    if (!this.predicted) this.predicted = prediction.attachLocal(); // self may not be in state yet
 
     const left = this.cursors.left.isDown || this.keys.A!.isDown;
     const right = this.cursors.right.isDown || this.keys.D!.isDown;
     const jump = this.cursors.space.isDown || this.cursors.up.isDown || this.keys.W!.isDown;
     const moveX: MoveInput['moveX'] = right === left ? 0 : right ? 1 : -1;
-    const input: MoveInput = { moveX, jump };
-    const encoded = JSON.stringify(input);
-    if (encoded !== this.lastSent) {
-      this.lastSent = encoded;
-      room.send('input', input);
-    }
+    const held = prediction.externalInput(); // devtools-staged input, held like a pressed key
+    // send the due steps first, then read render values — the SDK warns on the reverse order
+    prediction.step(
+      prediction.predict.tick(performance.now()),
+      held?.moveX ?? moveX,
+      held?.jump ?? jump,
+    );
 
     const live = new Set<string>();
     room.state.players.forEach((player: NetPlayer, key: string) => {
       live.add(key);
-      const texture = `avatar-${player.anim}-${key === room.sessionId ? 'local' : 'remote'}`;
+      const local = key === room.sessionId;
+      const pos = prediction.renderPos(key) ?? player;
+      // local anim/facing come off the predicted sim, so they never wait a round trip; facing is never interpolated
+      const anim = local && this.predicted ? prediction.localAnim() : player.anim;
+      const facing = local && this.predicted ? prediction.localFacing() : player.facing;
+      const texture = `avatar-${anim}-${local ? 'local' : 'remote'}`;
       let sprite = this.sprites.get(key);
       if (!sprite) {
-        sprite = this.add.sprite(player.x + PLAYER_W / 2, player.y + PLAYER_H / 2, texture);
+        sprite = this.add.sprite(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2, texture);
         this.sprites.set(key, sprite);
-        if (key === room.sessionId) this.cameras.main.startFollow(sprite, true);
+        if (local) this.cameras.main.startFollow(sprite, true);
       }
-      sprite.setPosition(player.x + PLAYER_W / 2, player.y + PLAYER_H / 2);
+      sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2);
       sprite.setTexture(texture);
-      sprite.setFlipX(player.facing < 0);
+      sprite.setFlipX(facing < 0);
     });
 
     for (const [key, sprite] of this.sprites) {

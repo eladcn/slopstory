@@ -3,12 +3,14 @@
 One npm-workspaces monorepo, three packages:
 
 - `packages/shared` — the rules: constants, world layout, the client→server protocol and the
-  movement simulation. Zero runtime deps. It runs on the server only for now; the client imports
-  constants and the protocol types from it.
+  movement simulation. Zero runtime deps. `stepPlayer` runs on the server and in the client's local
+  prediction; constants and protocol types are imported by both.
 - `packages/server` — Colyseus authoritative room (`map`) + express on a single port
-  (`@colyseus/ws-transport` owns the shared HTTP server's upgrade event). Fixed-tick simulation,
-  every client message goes through `sanitizeInput` and a rate limit.
-- `packages/client` — Phaser 4 + Vite. Renders server state and sends input only; no prediction.
+  (`@colyseus/ws-transport` owns the shared HTTP server's upgrade event, with a short keepalive that
+  reaps hard-killed tabs). Fixed-timestep simulation fed by the declared input schema: one frame per
+  tick via `next({idle})`, range-cleaned by `sanitizeInput`, bounded per client by `bufferMaxSize`.
+- `packages/client` — Phaser 4 + Vite. The local avatar is predicted with the shared `stepPlayer`,
+  remote avatars are lerped by the SDK; the only client→server message is the declared input.
 
 ## Commands
 
@@ -21,5 +23,5 @@ One npm-workspaces monorepo, three packages:
 
 - Conventional commits (`npm run commit`), enforced by commitlint on `commit-msg`.
 - TypeScript strict, ESM (`"type": "module"`) everywhere; versions live in the root `devDependencies`.
-- The server is the only authority: the client never mutates state, it sends `input` messages.
+- The server is the only authority: the client never mutates state, it sends declared input frames.
 - All visuals are drawn in code (`generateTexture`) — no binary assets in the repo.
