@@ -33,6 +33,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   async create(): Promise<void> {
+    // ladders under platforms, so a platform cap hides the rung that meets it
+    for (const l of MAIN_WORLD.ladders)
+      this.add.tileSprite(l.x + l.w / 2, l.y + l.h / 2, l.w, l.h, 'ladder-tile');
     for (const pl of MAIN_WORLD.platforms) {
       const cx = pl.x + pl.w / 2;
       this.add.tileSprite(cx, pl.y + GROUND_CAP_H / 2, pl.w, GROUND_CAP_H, 'ground-cap');
@@ -73,7 +76,10 @@ export class GameScene extends Phaser.Scene {
 
     const left = this.cursors.left.isDown || this.keys.A!.isDown;
     const right = this.cursors.right.isDown || this.keys.D!.isDown;
-    const jump = this.cursors.space.isDown || this.cursors.up.isDown || this.keys.W!.isDown;
+    // per design #5 the vertical keys are shared: ↑/W is jump AND climb-up, ↓/S is down (drop + climb-down)
+    const up = this.cursors.up.isDown || this.keys.W!.isDown;
+    const down = this.cursors.down.isDown || this.keys.S!.isDown;
+    const jump = this.cursors.space.isDown || up;
     const moveX: MoveInput['moveX'] = right === left ? 0 : right ? 1 : -1;
     const held = prediction.externalInput(); // devtools-staged input, held like a pressed key
     // send the due steps first, then read render values — the SDK warns on the reverse order
@@ -81,6 +87,8 @@ export class GameScene extends Phaser.Scene {
       prediction.predict.tick(performance.now()),
       held?.moveX ?? moveX,
       held?.jump ?? jump,
+      held?.down ?? down,
+      held?.up ?? up,
     );
 
     const live = new Set<string>();

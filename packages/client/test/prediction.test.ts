@@ -1,5 +1,5 @@
 import { Client, type Room } from '@colyseus/sdk';
-import { MAIN_WORLD, PLAYER_H, PLAYER_W, type MoveInput } from '@slopstory/shared';
+import { CLIMB_SPEED, MAIN_WORLD, PLAYER_H, PLAYER_W, type MoveInput } from '@slopstory/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
 import { createPrediction, type Prediction } from '../src/prediction';
@@ -11,6 +11,11 @@ const ledge = MAIN_WORLD.platforms.find((p) => p.oneWay)!;
 const STAND_Y = ground.y - PLAYER_H;
 const LEDGE_STAND_Y = ledge.y - PLAYER_H;
 const LEDGE_RIGHT_EDGE_X = ledge.x + ledge.w - PLAYER_W;
+const LADDER = MAIN_WORLD.ladders[0]!;
+const DECK = MAIN_WORLD.platforms.find((p) => p.oneWay && p.y === LADDER.y)!;
+const DECK_STAND_Y = DECK.y - PLAYER_H;
+const NEUTRAL: MoveInput = { moveX: 0, jump: false, up: false, down: false };
+const RUN: MoveInput = { moveX: 1, jump: false, up: false, down: false };
 
 interface NetPlayer {
   x: number;
@@ -57,7 +62,13 @@ async function hold(
   const deadline = performance.now() + ms;
   let frames = 0;
   while (performance.now() < deadline) {
-    prediction.step(prediction.predict.tick(performance.now()), input.moveX, input.jump);
+    prediction.step(
+      prediction.predict.tick(performance.now()),
+      input.moveX,
+      input.jump,
+      input.down,
+      input.up,
+    );
     sample?.(frames++);
     await wait(FRAME_MS);
   }
@@ -65,8 +76,7 @@ async function hold(
 }
 
 /** Let the last inputs land and the smoothing decay without sending anything new. */
-const settle = (prediction: Prediction): Promise<number> =>
-  hold(prediction, 1200, { moveX: 0, jump: false });
+const settle = (prediction: Prediction): Promise<number> => hold(prediction, 1200, NEUTRAL);
 
 async function attach(prediction: Prediction): Promise<void> {
   prediction.attach();
@@ -93,7 +103,13 @@ async function driveUntil(
       p ?? { x: 0, y: 0, vx: 0, vy: 0, facing: 1, onGround: false, anim: 'idle' },
       frame++,
     );
-    prediction.step(prediction.predict.tick(performance.now()), input.moveX, input.jump);
+    prediction.step(
+      prediction.predict.tick(performance.now()),
+      input.moveX,
+      input.jump,
+      input.down,
+      input.up,
+    );
     await wait(FRAME_MS);
     if (performance.now() > deadline) {
       throw new Error(`never ${what} — authoritative state was ${JSON.stringify(p)}`);
@@ -121,15 +137,12 @@ describe('client prediction', () => {
     await attach(pb);
 
     // B holds run; A only renders. Warm up first so the interpolation buffer is filled.
-    await Promise.all([
-      hold(pa, 400, { moveX: 0, jump: false }),
-      hold(pb, 400, { moveX: 1, jump: false }),
-    ]);
+    await Promise.all([hold(pa, 400, NEUTRAL), hold(pb, 400, RUN)]);
 
     const rendered: number[] = [];
     const authoritative: number[] = [];
     const [frames] = await Promise.all([
-      hold(pa, 1500, { moveX: 0, jump: false }, () => {
+      hold(pa, 1500, NEUTRAL, () => {
         const drawn = pa.renderPos(b.sessionId);
         const truth = raw(a, b.sessionId);
         if (drawn && truth) {
@@ -137,7 +150,7 @@ describe('client prediction', () => {
           authoritative.push(truth.x);
         }
       }),
-      hold(pb, 1500, { moveX: 1, jump: false }),
+      hold(pb, 1500, RUN),
     ]);
 
     expect(frames).toBeGreaterThanOrEqual(60);
@@ -164,7 +177,7 @@ describe('client prediction', () => {
 
     const rendered: number[] = [];
     const authoritative: number[] = [];
-    const frames = await hold(pa, 1400, { moveX: 1, jump: false }, () => {
+    const frames = await hold(pa, 1400, RUN, () => {
       const drawn = pa.renderPos(a.sessionId);
       const truth = raw(a, a.sessionId);
       if (drawn && truth) {
@@ -212,6 +225,8 @@ describe('client prediction', () => {
       (p, f) => ({
         moveX: 1,
         jump: p.onGround && f % 4 === 0,
+        up: false,
+        down: false,
       }),
     );
 
@@ -222,7 +237,7 @@ describe('client prediction', () => {
       id,
       'reached the ledge edge',
       (p) => p.onGround && p.x >= LEDGE_RIGHT_EDGE_X - 12,
-      () => ({ moveX: 1, jump: false }),
+      () => RUN,
     );
     await driveUntil(
       pa,
@@ -230,7 +245,7 @@ describe('client prediction', () => {
       id,
       'landed back on the ground',
       (p) => p.onGround && p.y === STAND_Y && p.x > ledge.x + ledge.w - PLAYER_W,
-      (p) => ({ moveX: 1, jump: p.onGround }),
+      (p) => ({ moveX: 1, jump: p.onGround, up: false, down: false }),
     );
 
     await settle(pa);
@@ -248,4 +263,111 @@ describe('client prediction', () => {
     expect(pa.localAnim()).toBe('idle');
     expect(truth!.x).toBeLessThanOrEqual(MAIN_WORLD.width - PLAYER_W);
   }, 120_000);
+});
+
+describe('drop-through and ladders over the real server', () => {
+  it('down+jump on the ledge drops the player to the ground and they do not pop back', async () => {
+    const { a } = await joinPair();
+    const pa = createPrediction(a);
+    await attach(pa);
+    const id = a.sessionId;
+
+    // mount the ledge with the same hop-run the ledge test uses
+    await driveUntil(
+      pa,
+      a,
+      id,
+      'stood on the ledge',
+      (p) => p.onGround && p.y === LEDGE_STAND_Y,
+      (p, f) => ({
+        moveX: 1,
+        jump: p.onGround && f % 4 === 0,
+        up: false,
+        down: false,
+      }),
+    );
+
+    const t0 = performance.now();
+    await driveUntil(
+      pa,
+      a,
+      id,
+      'dropped through the ledge to the ground',
+      (p) => p.onGround && p.y === STAND_Y,
+      () => ({ moveX: 0, jump: true, up: false, down: true }),
+    );
+    const dropMs = performance.now() - t0;
+    await settle(pa);
+
+    // no pop-back: the ground stays the floor for a full second afterwards
+    const ys: number[] = [];
+    await hold(pa, 1000, NEUTRAL, () => {
+      const p = raw(a, id);
+      if (p) ys.push(p.y);
+    });
+    expect(ys.length).toBeGreaterThan(0);
+    expect(ys.every((y) => y === STAND_Y)).toBe(true);
+    console.log(
+      `[drop-through] server drop from the ledge (y=${LEDGE_STAND_Y}) to the ground (y=${STAND_Y}) ` +
+        `took ${dropMs.toFixed(0)} ms; ${ys.length} samples, none popped back`,
+    );
+  }, 30_000);
+
+  it('up on the ladder climbs at CLIMB_SPEED and leaves the player standing on the deck', async () => {
+    const { a } = await joinPair();
+    const pa = createPrediction(a);
+    await attach(pa);
+    const id = a.sessionId;
+
+    await driveUntil(
+      pa,
+      a,
+      id,
+      'reached the ladder',
+      // anywhere across the ladder's overlap window — a narrow point would let a frame stutter run past it
+      (p) => p.onGround && p.x + PLAYER_W > LADDER.x + 4 && p.x < LADDER.x + LADDER.w - 4,
+      () => RUN,
+      25_000,
+    );
+    const t0 = performance.now();
+    await driveUntil(
+      pa,
+      a,
+      id,
+      'stood on the high deck',
+      (p) => p.onGround && p.y === DECK_STAND_Y,
+      () => ({ moveX: 0, jump: false, up: true, down: false }),
+    );
+    const climbMs = performance.now() - t0;
+    const truth = raw(a, id)!;
+    expect(truth.onGround).toBe(true);
+    expect(truth.y).toBe(DECK_STAND_Y);
+    console.log(
+      `[ladder] server climb foot→deck took ${climbMs.toFixed(0)} ms for ${LADDER.h} px ` +
+        `(geometry at CLIMB_SPEED=${CLIMB_SPEED}: ${((LADDER.h / CLIMB_SPEED) * 1000).toFixed(0)} ms)`,
+    );
+  }, 30_000);
+
+  it('a position-style claim smuggled into the input moves nothing', async () => {
+    const { a } = await joinPair();
+    const pa = createPrediction(a);
+    await attach(pa);
+    const id = a.sessionId;
+    await settle(pa);
+    const beforeX = raw(a, id)!.x;
+    const beforeY = raw(a, id)!.y;
+    expect(raw(a, id)!.onGround).toBe(true);
+
+    // undeclared wire fields die at the schema, and sanitizeInput would drop them anyway
+    const wire = pa.input.data as unknown as Record<string, unknown>;
+    wire.position = { x: 0, y: 0 };
+    await hold(pa, 400, RUN); // claims ride along with legitimate running
+    delete wire.position;
+    await settle(pa);
+
+    const after = raw(a, id)!;
+    expect(after.x).toBeGreaterThan(beforeX); // the run itself worked
+    expect(after.y).toBe(beforeY); // the claim teleported nothing
+    expect(after.onGround).toBe(true);
+  }, 30_000);
 });

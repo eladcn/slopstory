@@ -10,7 +10,7 @@ import {
 } from '@slopstory/shared';
 import { MapState, MoveInputSchema, Player } from './state';
 
-const NO_INPUT: MoveInput = { moveX: 0, jump: false };
+const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false };
 
 export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   autoDispose = false;
@@ -35,6 +35,8 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       onGround: true,
       facing: 1,
       prevJump: false,
+      dropThroughLeftMs: 0,
+      climbing: false,
     });
 
     const player = new Player();

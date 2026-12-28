@@ -31,6 +31,16 @@ export class BootScene extends Phaser.Scene {
     g.fillRect(0, 20, TILE, 12);
     g.generateTexture('loam-tile', TILE, TILE);
 
+    // the .ladder recipe from tokens.css: ink rails, rung bands every 12 px inside a tile
+    g.fillStyle(ink);
+    g.fillRect(0, 0, 4, TILE);
+    g.fillRect(TILE - 4, 0, 4, TILE);
+    g.fillStyle(tokenColor('--world-ladder-rung'));
+    g.fillRect(0, 0, TILE, 4);
+    g.fillRect(0, 12, TILE, 4);
+    g.fillRect(0, 24, TILE, 4);
+    g.generateTexture('ladder-tile', TILE, TILE);
+
     const body = (fill: number, top: number, legs?: () => void): void => {
       g.clear();
       g.fillStyle(fill);
