@@ -1,0 +1,18 @@
+# What never enters the build context. `design/`, `package-lock.json` and `packages/` are deliberately
+# absent from this list: Vite bundles design/system/tokens.css at build time, `npm ci` needs the lockfile
+# and the whole build is the three workspaces.
+node_modules
+**/node_modules
+dist
+**/dist
+.git
+coverage
+*.log
+logs
+.browser
+.scratch
+.npm
+scratch
+task-*-spec.md
+/tmp
+.DS_Store
