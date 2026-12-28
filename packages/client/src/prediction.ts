@@ -7,6 +7,7 @@ import {
   playerAnim,
   sanitizeInput,
   stepPlayer,
+  type MoveInput,
   type PlayerSim,
 } from '@slopstory/shared';
 
@@ -40,6 +41,8 @@ export interface Prediction {
   attach(): void;
   attachLocal(): boolean;
   step(count: number, moveX: -1 | 0 | 1, jump: boolean): void;
+  setExternalInput(input: MoveInput | null): void;
+  externalInput(): MoveInput | undefined;
   renderPos(id: string): { x: number; y: number } | undefined;
   localAnim(): 'idle' | 'run' | 'jump';
   localFacing(): 1 | -1;
@@ -54,6 +57,7 @@ export function createPrediction(room: Room): Prediction {
   const input = room.input<MoveInputWire>({ mode: 'reliable' });
 
   let sim: PlayerSim | undefined; // the predicted sim; its existence means self is reconciling
+  let external: MoveInput | null = null; // devtools-staged input held across frames like a pressed key
   const jumpBySeq = new Map<number, boolean>(); // jump held per sent input — the server's prevJump at the ack
 
   return {
@@ -108,6 +112,14 @@ export function createPrediction(room: Room): Prediction {
         input.data.jump = jump;
         jumpBySeq.set(input.send(), jump);
       }
+    },
+
+    setExternalInput(input: MoveInput | null): void {
+      external = input;
+    },
+
+    externalInput(): MoveInput | undefined {
+      return external ?? undefined;
     },
 
     renderPos(id: string): { x: number; y: number } | undefined {

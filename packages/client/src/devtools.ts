@@ -15,6 +15,7 @@ declare global {
       state: () => SelfState;
       remote: (id: string) => { x: number; y: number } | undefined;
       input: (moveX: number, jump: boolean) => void;
+      stop: () => void;
     };
   }
 }
@@ -33,9 +34,8 @@ export function installDevtools(room: Room, prediction: Prediction): void {
       };
     },
     remote: (id) => prediction.renderPos(id),
-    input: (moveX, jump) => {
-      const clean = sanitizeInput({ moveX, jump });
-      prediction.step(1, clean.moveX, clean.jump);
-    },
+    input: (moveX, jump) => prediction.setExternalInput(sanitizeInput({ moveX, jump })),
+    // releases the held key so the scene goes back to the keyboard
+    stop: () => prediction.setExternalInput(null),
   };
 }

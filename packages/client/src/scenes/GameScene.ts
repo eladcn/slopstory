@@ -75,8 +75,13 @@ export class GameScene extends Phaser.Scene {
     const right = this.cursors.right.isDown || this.keys.D!.isDown;
     const jump = this.cursors.space.isDown || this.cursors.up.isDown || this.keys.W!.isDown;
     const moveX: MoveInput['moveX'] = right === left ? 0 : right ? 1 : -1;
+    const held = prediction.externalInput(); // devtools-staged input, held like a pressed key
     // send the due steps first, then read render values — the SDK warns on the reverse order
-    prediction.step(prediction.predict.tick(performance.now()), moveX, jump);
+    prediction.step(
+      prediction.predict.tick(performance.now()),
+      held?.moveX ?? moveX,
+      held?.jump ?? jump,
+    );
 
     const live = new Set<string>();
     room.state.players.forEach((player: NetPlayer, key: string) => {
