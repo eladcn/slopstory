@@ -92,6 +92,9 @@ beforeAll(async () => {
       const build = spawn('npm', ['run', 'build', '-w', '@slopstory/client'], {
         cwd: repoRoot,
         stdio: 'ignore',
+        // Vitest exports NODE_ENV=test, which makes Vite emit a dev bundle that still installs
+        // __slop — the prod tab would then find the devtools it is meant to prove absent.
+        env: { ...process.env, NODE_ENV: 'production' },
       });
       const timer = setTimeout(() => {
         build.kill('SIGKILL');
