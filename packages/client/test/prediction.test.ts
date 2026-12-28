@@ -265,6 +265,26 @@ describe('client prediction', () => {
   }, 120_000);
 });
 
+describe('pre-state frames', () => {
+  it('offers no players and no render position before the first state message', () => {
+    // the frames between joinOrCreate() resolving and the first state message: the SDK's
+    // serializer state is still undefined, or a state whose players map has not decoded yet
+    const stub = (state: unknown): Room =>
+      ({
+        sessionId: 'me',
+        state,
+        serializer: { decoder: {} },
+        input: () => ({ data: {}, send: () => 0, lastProcessed: 0 }),
+      }) as unknown as Room;
+
+    for (const state of [undefined, {}]) {
+      const prediction = createPrediction(stub(state));
+      expect(prediction.players()).toBeUndefined();
+      expect(prediction.renderPos('someone')).toBeUndefined();
+    }
+  });
+});
+
 describe('drop-through and ladders over the real server', () => {
   it('down+jump on the ledge drops the player to the ground and they do not pop back', async () => {
     const { a } = await joinPair();

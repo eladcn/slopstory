@@ -91,8 +91,12 @@ export class GameScene extends Phaser.Scene {
       held?.up ?? up,
     );
 
+    // the frames before the first state message have no players map: input flows, sync waits
+    const players = prediction.players();
+    if (!players) return;
+
     const live = new Set<string>();
-    room.state.players.forEach((player: NetPlayer, key: string) => {
+    players.forEach((player: NetPlayer, key: string) => {
       live.add(key);
       const local = key === room.sessionId;
       const pos = prediction.renderPos(key) ?? player;
