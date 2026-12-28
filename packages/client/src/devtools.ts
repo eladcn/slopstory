@@ -18,10 +18,18 @@ interface DevtoolMonster {
   hp: number;
 }
 
+interface SelfNumbers {
+  level: number;
+  exp: number;
+  hp: number;
+  maxHp: number;
+}
+
 declare global {
   interface Window {
     __slop?: {
       state: () => SelfState;
+      self: () => SelfNumbers | undefined;
       remote: (id: string) => { x: number; y: number } | undefined;
       peers: () => string[];
       account: () => { handle: string };
@@ -47,6 +55,13 @@ export function installDevtools(room: Room, prediction: Prediction): void {
       };
     },
     remote: (id) => prediction.renderPos(id),
+    // the server's own progression numbers for this seat; undefined until the first patch carries them
+    self: () => {
+      const entry = room.state?.players?.get(room.sessionId) as SelfNumbers | undefined;
+      return entry
+        ? { level: entry.level, exp: entry.exp, hp: entry.hp, maxHp: entry.maxHp }
+        : undefined;
+    },
     // ids the client has been told about, self included — the two-tab check needs a peer id to read
     peers: () => [...(room.state?.players?.keys() ?? [])],
     // who the server says owns this seat; '' for a guest and before the first patch

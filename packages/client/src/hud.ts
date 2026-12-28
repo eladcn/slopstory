@@ -1,7 +1,8 @@
 import { type Room } from '@colyseus/sdk';
-import { MAX_PLAYERS, PLAYER_W, VIEWPORT_H } from '@slopstory/shared';
+import { MAX_PLAYERS, PLAYER_W, VIEWPORT_H, expToNext } from '@slopstory/shared';
 
-// Structure, classes and copy come from design/hud/hud.html; every value is a token from design/system/tokens.css.
+// Structure, classes and copy come from design/hud/hud.html, and the bottom-right strip from
+// design/combat/combat.html; every value is a token from design/system/tokens.css.
 
 export type ConnectionState = 'joining' | 'connected' | 'reconnecting' | 'disconnected';
 
@@ -19,10 +20,19 @@ export interface NameplatePos {
   worldY: number;
 }
 
+/** The player's own progression numbers — only ever written from a server state change. */
+export interface SelfStats {
+  level: number;
+  exp: number;
+  hp: number;
+  maxHp: number;
+}
+
 export interface Hud {
   setConnection(state: ConnectionState, handle?: string): void;
   setRoster(players: RosterPlayer[]): void;
   setNameplates(players: NameplatePos[], cameraScrollX: number): void;
+  updateSelf(self: SelfStats): void;
   setSkin(skin: 'day' | 'high-contrast'): void;
   setOnReconnect(cb: () => void): void;
   destroy(): void;
@@ -30,6 +40,9 @@ export interface Hud {
 
 const HINT_STORAGE_KEY = 'slopstory.hud.hint';
 const NAMEPLATE_LIFT = 8; // .nameplate sits 8px above the avatar's head, as in the mock
+// whoever authors damage owns the real low-HP rule; the strip only renders the state the server
+// sends, and the word changes with the hue so the fill is never the only signal (WCAG 1.4.1).
+const HP_LOW_FRACTION = 0.25;
 
 const PILL: Record<ConnectionState, { text: string; cls: string }> = {
   joining: { text: 'Joining', cls: 'pill--warn' },
@@ -45,6 +58,15 @@ const SHEET = `
   .hud-right { top: var(--space-4); right: var(--space-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); }
   .hud-controls { bottom: var(--space-4); left: var(--space-4); }
   .hud-me { bottom: var(--space-4); right: var(--space-4); }
+  /* The status strip: step 1's "You" panel grown into the player's own numbers, same anchor.
+   * Rows are label + meter; the meter prints its own number, so a bar never means anything alone. */
+  .status { display: flex; flex-direction: column; gap: var(--space-2); min-width: calc(var(--tile) * 9); }
+  .status__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); }
+  .status__level { font-size: var(--text-md); color: var(--accent-gold); letter-spacing: var(--tracking-label); }
+  .status__row { display: flex; align-items: center; gap: var(--space-2); }
+  .status__label { font-size: var(--text-2xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--text-muted); min-width: calc(var(--space-12) + var(--space-2)); }
+  .status__label--low { color: var(--meter-hp-low); }
+  .status .meter { flex: 1; }
   /* The mock anchors this --space-12 from the bottom; the camera keeps the local avatar screen-centred, so a
    * bottom-anchored panel would sit on the avatar and its nameplate — the one body the player looks for.
    * Cleared by body + nameplate + a gap, each a token. */
@@ -104,9 +126,21 @@ const MARKUP = `
     <span class="callout__url"></span>
   </div>
 
-  <div class="hud-anchor hud-me panel">
-    <span class="label">You</span>
-    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span></div>
+  <div class="hud-anchor hud-me panel status" aria-busy="true">
+    <span class="visually-hidden">Loading your health and experience</span>
+    <div class="status__head">
+      <span class="label">You</span>
+      <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span></div>
+      <span class="status__level skeleton" style="color:transparent;width:var(--space-12)" aria-hidden="true">&nbsp;</span>
+    </div>
+    <div class="status__row status__row--hp">
+      <span class="status__label">HP</span>
+      <div class="meter"><span class="skeleton" style="position:absolute;inset:0" aria-hidden="true">&nbsp;</span></div>
+    </div>
+    <div class="status__row status__row--exp">
+      <span class="status__label">EXP</span>
+      <div class="meter"><span class="skeleton" style="position:absolute;inset:0" aria-hidden="true">&nbsp;</span></div>
+    </div>
   </div>
 
   <div class="scrim" hidden></div>
@@ -126,8 +160,17 @@ interface WireRoom {
   state?: {
     players?: {
       has(id: string): boolean;
+<<<<<<< HEAD
       get(id: string): { name: string; handle: string } | undefined;
       forEach(cb: (player: { name: string }, id: string) => void): void;
+=======
+      forEach(
+        cb: (
+          player: { name: string; level: number; exp: number; hp: number; maxHp: number },
+          id: string,
+        ) => void,
+      ): void;
+>>>>>>> 9e70ff9 (feat: server-owned level, HP and EXP with a live status strip)
     };
   };
   onStateChange: { (cb: () => void): void; remove(cb: () => void): void };
@@ -172,6 +215,11 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   const calloutUrl = q<HTMLElement>('.callout__url');
   calloutUrl.textContent = opts.url;
   const meRow = q<HTMLElement>('.hud-me .roster__row');
+  const strip = q<HTMLElement>('.hud-me');
+  const stripLoading = q<HTMLElement>('.hud-me .visually-hidden');
+  const stripLevel = q<HTMLElement>('.hud-me .status__level');
+  const hpRow = q<HTMLElement>('.status__row--hp');
+  const expRow = q<HTMLElement>('.status__row--exp');
   const scrim = q<HTMLElement>('.scrim');
   const dialog = q<HTMLElement>('[role="alertdialog"]');
   const dialogTitle = q<HTMLElement>('[role="alertdialog"] .hud-map__name');
@@ -187,6 +235,7 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
 
   let connection: ConnectionState = 'joining';
   let rosterKey: string | undefined; // undefined until the first snapshot lands, so an empty roster still renders
+  let selfKey: string | undefined; // same idea for the strip: no snapshot, no numbers
   let rosterCount = -1; // -1 while the roster is still a skeleton
   let calloutDismissed = false;
   let hintHidden = false;
@@ -249,6 +298,43 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
       swatch.style.background = 'var(--avatar-local)';
       meRow.replaceChildren(swatch, doc.createTextNode(me.name));
     }
+  }
+
+  /** A meter draws a ratio it was given, clamped so an impossible one cannot reach the screen. */
+  function renderMeter(row: HTMLElement, fillClass: string, cur: number, max: number): void {
+    const meter = row.querySelector<HTMLElement>('.meter')!;
+    const fill = doc.createElement('div');
+    fill.className = `meter__fill ${fillClass}`;
+    fill.style.width = `${max > 0 ? Math.round(Math.min(1, Math.max(0, cur / max)) * 100) : 0}%`;
+    const value = doc.createElement('span');
+    value.className = 'meter__value';
+    value.textContent = `${cur} / ${max}`;
+    meter.replaceChildren(fill, value);
+  }
+
+  function updateSelf(self: SelfStats): void {
+    const key = `${self.level}|${self.exp}|${self.hp}|${self.maxHp}`;
+    if (key === selfKey) return; // the only writer of these four numbers is the snapshot that changed them
+    selfKey = key;
+
+    strip.removeAttribute('aria-busy');
+    stripLoading.remove();
+    stripLevel.className = 'status__level';
+    stripLevel.removeAttribute('aria-hidden');
+    stripLevel.removeAttribute('style');
+    stripLevel.textContent = `Lv ${self.level}`;
+
+    const ratio = self.maxHp > 0 ? self.hp / self.maxHp : 0;
+    const low = ratio <= HP_LOW_FRACTION;
+    const hpLabel = hpRow.querySelector<HTMLElement>('.status__label')!;
+    hpLabel.className = low ? 'status__label status__label--low' : 'status__label';
+    hpLabel.textContent = low ? 'HP · LOW' : 'HP';
+    if (low) {
+      strip.setAttribute('role', 'status'); // the word changes with the hue, so a screen reader hears it
+      strip.setAttribute('aria-live', 'polite');
+    }
+    renderMeter(hpRow, low ? 'meter__fill--hp-low' : 'meter__fill--hp', self.hp, self.maxHp);
+    renderMeter(expRow, 'meter__fill--xp', self.exp, expToNext(self.level));
   }
 
   function setNameplates(players: NameplatePos[], cameraScrollX: number): void {
@@ -317,6 +403,7 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     setConnection,
     setRoster,
     setNameplates,
+    updateSelf,
     setSkin,
     setOnReconnect(cb: () => void): void {
       onReconnect = cb;
@@ -344,12 +431,19 @@ export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
     const players = target.state?.players;
     if (!players) return; // state is undefined for a moment after join
     const roster: RosterPlayer[] = [];
-    players.forEach((player, id) =>
-      roster.push({ id, name: player.name, local: id === target.sessionId }),
-    );
+    let self: SelfStats | undefined;
+    players.forEach((player, id) => {
+      roster.push({ id, name: player.name, local: id === target.sessionId });
+      if (id !== target.sessionId) return;
+      self = { level: player.level, exp: player.exp, hp: player.hp, maxHp: player.maxHp };
+    });
     hud.setRoster(roster);
+<<<<<<< HEAD
     // self's handle arrives with the first patch, so the pill is re-read on every state change
     handle = players.get(target.sessionId)?.handle ?? '';
+=======
+    if (self !== undefined) hud.updateSelf(self); // the strip's only source is this snapshot
+>>>>>>> 9e70ff9 (feat: server-owned level, HP and EXP with a live status strip)
     if (joining && players.has(target.sessionId)) {
       joining = false;
       connected = true;

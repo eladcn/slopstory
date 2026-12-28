@@ -23,6 +23,11 @@ export const Player = schema(
     name: t.string(),
     // server-written only, from client.auth; the client can never claim an identity
     handle: t.string(),
+    // server-owned: no client path writes these, the HUD only prints what arrives
+    hp: t.number(),
+    maxHp: t.number(),
+    level: t.number(),
+    exp: t.number(),
   },
   'Player',
 );

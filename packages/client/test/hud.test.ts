@@ -2,7 +2,14 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { MAIN_WORLD, MAX_PLAYERS, PLAYER_NAMES, VIEWPORT_H } from '@slopstory/shared';
+import {
+  MAIN_WORLD,
+  MAX_PLAYERS,
+  PLAYER_NAMES,
+  VIEWPORT_H,
+  baseMaxHp,
+  expToNext,
+} from '@slopstory/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
 import { createHud, type Hud, type NameplatePos, wireRoom } from '../src/hud';
@@ -66,6 +73,23 @@ const plate = (root: HTMLElement, name: string): HTMLElement => {
   if (!el) throw new Error(`no nameplate reading ${name}`);
   return el as HTMLElement;
 };
+
+// the bottom-right status strip: step 1's You chip, grown
+const strip = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>('.hud-me')!;
+const stripSkeletons = (root: HTMLElement): Element[] => [
+  ...strip(root).querySelectorAll('.skeleton'),
+];
+const stripLevel = (root: HTMLElement): string => text(strip(root).querySelector('.status__level'));
+const rowAt = (root: HTMLElement, which: 'hp' | 'exp'): HTMLElement =>
+  strip(root).querySelector<HTMLElement>(`.status__row--${which}`)!;
+const rowLabel = (root: HTMLElement, which: 'hp' | 'exp'): string =>
+  text(rowAt(root, which).querySelector('.status__label'));
+const rowText = (root: HTMLElement, which: 'hp' | 'exp'): string =>
+  `${rowLabel(root, which)} ${text(rowAt(root, which).querySelector('.meter__value'))}`;
+const fillAt = (root: HTMLElement, which: 'hp' | 'exp'): HTMLElement =>
+  rowAt(root, which).querySelector<HTMLElement>('.meter__fill')!;
+const valueAt = (root: HTMLElement, which: 'hp' | 'exp'): HTMLElement =>
+  rowAt(root, which).querySelector<HTMLElement>('.meter__value')!;
 
 interface NetPlayer {
   x: number;
@@ -169,6 +193,110 @@ describe('game HUD', () => {
     expect(text(root.querySelector('.hud-me .label'))).toBe('You');
     expect(root.querySelector('.hud-callout[role="status"]')?.hasAttribute('hidden')).toBe(true);
     expect(root.querySelector('[role="alertdialog"]')?.hasAttribute('hidden')).toBe(true);
+
+    hud.destroy();
+  });
+
+  it('holds the status strip as a skeleton until the server speaks, in the chip it already had', () => {
+    const { root, hud } = mount();
+    const panel = strip(root);
+
+    // one bottom-right panel: the You chip grown, not a second one beside it
+    expect(root.querySelectorAll('.hud-me').length).toBe(1);
+    expect(panel.className).toContain('panel');
+    expect(text(panel.querySelector('.label'))).toBe('You');
+    expect(panel.getAttribute('aria-busy')).toBe('true');
+
+    // nothing is invented before the first snapshot: level and both meters are skeletons
+    expect(stripSkeletons(root).length).toBe(3);
+    expect(panel.querySelectorAll('.meter')).toHaveLength(2);
+    expect(panel.querySelectorAll('.meter__value')).toHaveLength(0);
+    expect(text(panel.querySelector('.visually-hidden'))).toBe(
+      'Loading your health and experience',
+    );
+    expect([...panel.querySelectorAll('.status__label')].map(text)).toEqual(['HP', 'EXP']);
+
+    hud.destroy();
+  });
+
+  it("prints the server's level, HP and EXP in the strip on a first join, with the design copy", async () => {
+    const joining = new Client(BASE_URL(server.port)).joinOrCreate('map');
+    const { root, hud } = mount();
+    const a = await joining;
+    joined.push(a);
+
+    // the room exists and the world is drawn, yet the strip still holds nothing but skeletons
+    expect(strip(root).getAttribute('aria-busy')).toBe('true');
+    expect(stripSkeletons(root).length).toBe(3);
+
+    const unwire = wireRoom(hud, a);
+    try {
+      await until(
+        'the strip to print both meters',
+        () => strip(root).querySelectorAll('.meter__value').length === 2,
+      );
+
+      const self = a.state!.players.get(a.sessionId) as unknown as {
+        level: number;
+        exp: number;
+        hp: number;
+        maxHp: number;
+      };
+      expect([self.level, self.exp, self.hp, self.maxHp]).toEqual([1, 0, baseMaxHp(), baseMaxHp()]);
+
+      expect(stripLevel(root)).toBe(`Lv ${self.level}`);
+      expect(rowText(root, 'hp')).toBe(`HP ${self.hp} / ${self.maxHp}`);
+      expect(rowText(root, 'exp')).toBe(`EXP ${self.exp} / ${expToNext(self.level)}`);
+      expect(strip(root).textContent).not.toContain('!');
+
+      expect(strip(root).getAttribute('aria-busy')).toBeNull();
+      expect(stripSkeletons(root).length).toBe(0);
+      expect(strip(root).querySelectorAll('.visually-hidden')).toHaveLength(0);
+
+      // the number and the fill behind it are both token pairs from the design system, not client colours
+      expect(valueAt(root, 'exp').className).toBe('meter__value');
+      expect(fillAt(root, 'exp').className).toBe('meter__fill meter__fill--xp');
+      expect(fillAt(root, 'hp').className).toBe('meter__fill meter__fill--hp');
+      expect(tokensCss).toMatch(/\.meter__value\s*\{[^}]*color:\s*var\(--text-primary\)/);
+      expect(tokensCss).toMatch(/\.meter__fill--xp\s*\{\s*background:\s*var\(--meter-xp\)/);
+      expect(tokensCss).toMatch(/--meter-xp:\s*#[0-9a-fA-F]+;/);
+
+      console.log(
+        `[strip] fresh join reads Lv ${self.level}, ${rowText(root, 'hp')}, ${rowText(root, 'exp')}`,
+      );
+
+      // the scene calls this every frame; an unchanged snapshot touches no node (no optimistic fill)
+      const value = valueAt(root, 'exp');
+      const fill = fillAt(root, 'exp');
+      hud.updateSelf({ level: self.level, exp: self.exp, hp: self.hp, maxHp: self.maxHp });
+      hud.updateSelf({ level: self.level, exp: self.exp, hp: self.hp, maxHp: self.maxHp });
+      expect(valueAt(root, 'exp')).toBe(value);
+      expect(fillAt(root, 'exp')).toBe(fill);
+    } finally {
+      unwire();
+      hud.destroy();
+      await leave(a);
+    }
+  }, 30_000);
+
+  it('says HP · LOW in words and clamps a ratio it was not given', () => {
+    const { root, hud } = mount();
+
+    // nothing damages a player yet, so this drives the public interface with the values the
+    // server will one day send for a wounded one
+    hud.updateSelf({ level: 1, exp: 0, hp: 8, maxHp: 60 });
+    expect(rowLabel(root, 'hp')).toBe('HP · LOW');
+    expect(rowAt(root, 'hp').querySelector('.status__label')!.className).toBe(
+      'status__label status__label--low',
+    );
+    expect(fillAt(root, 'hp').className).toBe('meter__fill meter__fill--hp-low');
+    expect(rowText(root, 'hp')).toBe('HP · LOW 8 / 60');
+    expect(strip(root).getAttribute('role')).toBe('status');
+    expect(strip(root).getAttribute('aria-live')).toBe('polite');
+
+    hud.updateSelf({ level: 1, exp: 1000, hp: -5, maxHp: 60 });
+    expect(fillAt(root, 'hp').style.width).toBe('0%');
+    expect(fillAt(root, 'exp').style.width).toBe('100%');
 
     hud.destroy();
   });

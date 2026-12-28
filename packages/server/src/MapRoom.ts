@@ -6,6 +6,7 @@ import {
   PLAYER_NAMES,
   TICK_MS,
   TICK_STATS_WINDOW,
+  baseMaxHp,
   playerAnim,
   respawnMonster,
   resolveHits,
@@ -103,6 +104,10 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.name = PLAYER_NAMES[this.state.players.size % PLAYER_NAMES.length]!;
     // the one write of an identity the server read off the session; the input frame carries no name
     player.handle = (client.auth as { handle?: string } | undefined)?.handle ?? '';
+    player.maxHp = baseMaxHp();
+    player.hp = player.maxHp;
+    player.level = 1;
+    player.exp = 0;
     this.state.players.set(client.sessionId, player);
   }
 
