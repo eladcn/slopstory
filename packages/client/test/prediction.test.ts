@@ -15,6 +15,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
 import { createPrediction, type Prediction } from '../src/prediction';
+import { tagSeat } from '../src/nametag';
 
 const FRAME_MS = 16;
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -37,6 +38,7 @@ interface NetPlayer {
   facing: 1 | -1;
   onGround: boolean;
   anim: 'idle' | 'run' | 'jump';
+  name: string;
 }
 
 let server: TestServer;
@@ -123,7 +125,7 @@ async function driveUntil(
     const p = raw(room, id);
     if (p && stop(p)) return;
     const input = inputFor(
-      p ?? { x: 0, y: 0, vx: 0, vy: 0, facing: 1, onGround: false, anim: 'idle' },
+      p ?? { x: 0, y: 0, vx: 0, vy: 0, facing: 1, onGround: false, anim: 'idle', name: '' },
       frame++,
     );
     prediction.step(
@@ -533,5 +535,23 @@ describe('drop-through and ladders over the real server', () => {
     expect(after.x).toBeGreaterThan(beforeX); // the run itself worked
     expect(after.y).toBe(beforeY); // the claim teleported nothing
     expect(after.onGround).toBe(true);
+  }, 30_000);
+});
+
+describe('name tags', () => {
+  it('wears the name the wire gave it, never a local guess or the sessionId', async () => {
+    const { a, b } = await joinPair();
+    // the very entries GameScene's sprites map is keyed by: local and remote both carry a server name
+    const mine = raw(a, a.sessionId)!.name;
+    const peer = raw(a, b.sessionId)!.name;
+    expect(mine.length).toBeGreaterThan(0);
+    expect(peer.length).toBeGreaterThan(0);
+    expect(new Set([mine, peer]).size).toBe(2);
+
+    const seat = tagSeat(peer, 100, 200, 4);
+    expect(seat.text).toBe(peer);
+    expect(seat.text).not.toBe(b.sessionId);
+    expect(seat.x).toBe(100 + PLAYER_W / 2); // centred over the 24 px body
+    expect(seat.y).toBe(200 - 4); // --nametag-gap above the head
   }, 30_000);
 });

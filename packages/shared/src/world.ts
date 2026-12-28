@@ -30,9 +30,6 @@ export interface World {
   height: number;
 }
 
-/** Names handed out in join order, so the first two tabs are the mock's Pip and Jo. */
-export const PLAYER_NAMES = ['Pip', 'Jo', 'Ash', 'Wren', 'Bo', 'Ida', 'Ned', 'Sunny'];
-
 export const MAIN_WORLD: World = {
   name: 'Fernhollow Glade',
   width: 3840, // 3 screens

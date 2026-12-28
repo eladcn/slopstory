@@ -3,12 +3,12 @@ import {
   MAIN_WORLD,
   MAX_PLAYERS,
   MONSTER_KINDS,
-  PLAYER_NAMES,
   RESPAWN_MS,
   TICK_MS,
   TICK_STATS_WINDOW,
   applyTouch,
   baseMaxHp,
+  pickPlayerName,
   playerAnim,
   respawnMonster,
   resolveHits,
@@ -105,7 +105,10 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.facing = 1;
     player.onGround = true;
     player.anim = 'idle';
-    player.name = PLAYER_NAMES[this.state.players.size % PLAYER_NAMES.length]!;
+    // taken is read here, at join: the room's event loop serialises joins, so no two live players share a name
+    player.name = pickPlayerName(
+      new Set([...this.state.players.values()].map((live) => live.name)),
+    );
     // the one write of an identity the server read off the session; the input frame carries no name
     player.handle = (client.auth as { handle?: string } | undefined)?.handle ?? '';
     player.maxHp = baseMaxHp();

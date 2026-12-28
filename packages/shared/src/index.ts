@@ -6,4 +6,5 @@ export * from './progression';
 export * from './movement';
 export * from './monsterData';
 export * from './combat';
+export * from './names';
 export * from './world';

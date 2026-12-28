@@ -1,0 +1,35 @@
+import { PLAYER_W } from '@slopstory/shared';
+import { token } from './tokens';
+
+/** One avatar's tag, as design/world/sprite-anatomy.html §6 draws it: bare, ink-haloed, identity-coloured. */
+export interface TagLook {
+  fontFamily: string;
+  fontSize: string;
+  color: string;
+  shadowColor: string;
+  gap: number;
+}
+
+/** Read once the document is up: every value is a token, never a colour written down here. */
+export function tagLook(local: boolean): TagLook {
+  return {
+    fontFamily: token('--font-hud'),
+    fontSize: token('--text-xs'),
+    color: token(local ? '--nameplate-local' : '--nameplate-remote'),
+    shadowColor: token('--border-ink'),
+    gap: Number.parseInt(token('--nametag-gap'), 10),
+  };
+}
+
+/**
+ * The tag for one avatar, derived only from the state entry its sprite is drawn from: the text is that
+ * entry's `name` (the server deals names, a client never sends one), seated centred `gap` over the body.
+ */
+export function tagSeat(
+  name: string,
+  worldX: number,
+  worldY: number,
+  gap: number,
+): { text: string; x: number; y: number } {
+  return { text: name, x: worldX + PLAYER_W / 2, y: worldY - gap };
+}
