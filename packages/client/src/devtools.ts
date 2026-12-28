@@ -14,7 +14,7 @@ declare global {
     __slop?: {
       state: () => SelfState;
       remote: (id: string) => { x: number; y: number } | undefined;
-      input: (moveX: number, jump: boolean, down?: boolean) => void;
+      input: (moveX: number, jump: boolean, down?: boolean, up?: boolean) => void;
       stop: () => void;
     };
   }
@@ -34,9 +34,9 @@ export function installDevtools(room: Room, prediction: Prediction): void {
       };
     },
     remote: (id) => prediction.renderPos(id),
-    // the optional third arg stages `down` too — how #8's smoke test drives drop-through
-    input: (moveX, jump, down = false) =>
-      prediction.setExternalInput(sanitizeInput({ moveX, jump, down })),
+    // the optional args stage `down`/`up` too — how #8's smoke test drives drop-through and the ladder
+    input: (moveX, jump, down = false, up = false) =>
+      prediction.setExternalInput(sanitizeInput({ moveX, jump, down, up })),
     // releases the held key so the scene goes back to the keyboard
     stop: () => prediction.setExternalInput(null),
   };
