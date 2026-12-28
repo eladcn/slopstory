@@ -30,9 +30,6 @@ export interface World {
   height: number;
 }
 
-/** The room's seat limit; the HUD's `Players n/8` label prints this same number. */
-export const MAX_PLAYERS = 8;
-
 /** Names handed out in join order, so the first two tabs are the mock's Pip and Jo. */
 export const PLAYER_NAMES = ['Pip', 'Jo', 'Ash', 'Wren', 'Bo', 'Ida', 'Ned', 'Sunny'];
 

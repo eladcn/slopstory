@@ -65,7 +65,8 @@ export async function startTestServer(opts: { dev?: boolean } = {}): Promise<Tes
 }
 
 function kill(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null) return Promise.resolve();
+  const pid = child.pid;
+  if (child.exitCode !== null || pid === undefined) return Promise.resolve();
   return new Promise((resolve) => {
     child.once('exit', () => resolve());
     // SIGKILL on the child alone leaves tsx's grandchild holding the port (the leak that OOM-kills a suite)

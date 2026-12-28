@@ -14,3 +14,6 @@ export const REMOTE_LERP_MS = 100; // how far in the past remotes are rendered (
 export const LOCAL_SMOOTH_MS = 65; // local prediction's error-correction decay; display-only
 export const PING_INTERVAL_MS = 250; // ws keepalive probe cadence
 export const PING_MAX_RETRIES = 2; // missed probes before the server terminates a client
+export const MAX_PLAYERS = 64; // one map's seat limit; the channel list and the HUD print this same number
+export const TICK_P95_BUDGET_MS = 16; // a tick's wall-clock budget: half of TICK_MS, the capacity bar
+export const TICK_STATS_WINDOW = 150; // ticks per percentile sample (≈5 s at TICK_MS = 33)

@@ -19,6 +19,7 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "bench": "tsx packages/server/src/bench.ts",
     "commit": "git-cz",
     "prepare": "husky"
   },

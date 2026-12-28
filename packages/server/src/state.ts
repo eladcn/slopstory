@@ -36,10 +36,22 @@ export const Monster = schema(
 );
 export type Monster = SchemaType<typeof Monster>;
 
+/** The tick's measured cost, published once per stats window so the crowd claim is readable from the wire. */
+export const TickStats = schema(
+  {
+    p50Ms: t.number(),
+    p95Ms: t.number(),
+    playerCount: t.number(),
+  },
+  'TickStats',
+);
+export type TickStats = SchemaType<typeof TickStats>;
+
 export const MapState = schema(
   {
     players: t.map(Player),
     monsters: t.map(Monster),
+    stats: t.ref(TickStats),
   },
   'MapState',
 );
