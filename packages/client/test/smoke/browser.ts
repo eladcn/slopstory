@@ -1,9 +1,35 @@
+import { existsSync } from 'node:fs';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
+
+/**
+ * Where a Chromium lives, in the order we trust it: the Workspace sandbox exports
+ * SPAWNT_CHROMIUM_BIN, CI's ubuntu-latest image ships Chrome stable at /usr/bin/google-chrome, and a
+ * developer's own machine has one of the rest. A browser that cannot be found is an error, never a
+ * skip — a smoke run that launched no browser proves nothing.
+ */
+const CANDIDATES = [
+  process.env.SPAWNT_CHROMIUM_BIN,
+  process.env.CHROME_PATH,
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/usr/lib/chromium/chromium-headless-shell',
+].filter((p): p is string => Boolean(p));
+
+export function resolveExecutablePath(): string {
+  const found = CANDIDATES.find((p) => existsSync(p));
+  if (!found) {
+    throw new Error(
+      `no Chromium to launch — looked for ${CANDIDATES.join(', ')} (or set CHROME_PATH)`,
+    );
+  }
+  return found;
+}
 
 /** One Chromium for the whole smoke file — never launch more than one in this 2.8 Gi sandbox. */
 export function launchBrowser(): Promise<Browser> {
   return puppeteer.launch({
-    executablePath: process.env.SPAWNT_CHROMIUM_BIN,
+    executablePath: resolveExecutablePath(),
     headless: true,
     protocolTimeout: 60_000,
     args: [
