@@ -1,23 +1,16 @@
 import { type Room, Client } from '@colyseus/sdk';
-import {
-  GROUND_CAP_H,
-  MAIN_WORLD,
-  PLAYER_H,
-  PLAYER_W,
-  type MoveInput,
-  VIEWPORT_H,
-  VIEWPORT_W,
-} from '@slopstory/shared';
+import { GROUND_CAP_H, MAIN_WORLD, PLAYER_H, PLAYER_W, type MoveInput } from '@slopstory/shared';
 import Phaser from 'phaser';
+import { createHud, type Hud, type NameplatePos, wireRoom } from '../hud';
 import { installDevtools } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
-import { token, tokenColor } from '../tokens';
 
 interface NetPlayer {
   x: number;
   y: number;
   facing: number;
   anim: string;
+  name: string;
 }
 
 export class GameScene extends Phaser.Scene {
@@ -27,6 +20,10 @@ export class GameScene extends Phaser.Scene {
   private predicted = false;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
+  private hud!: Hud;
+  private client = new Client();
+  private unwire?: () => void;
+  private frozen = false;
 
   constructor() {
     super('game');
@@ -44,18 +41,12 @@ export class GameScene extends Phaser.Scene {
     }
     this.cameras.main.setBounds(0, 0, MAIN_WORLD.width, MAIN_WORLD.height);
 
-    const client = new Client();
-    let room: Room;
-    try {
-      room = await client.joinOrCreate('map');
-    } catch {
-      this.showDisconnect();
-      return;
-    }
-    this.room = room;
-    const prediction = createPrediction(room);
-    prediction.attach();
-    this.prediction = prediction;
+    // built before the join awaits, so Joining and the skeleton render while the room is still opening
+    this.hud = createHud(this.game.canvas.parentElement!, {
+      mapName: MAIN_WORLD.name,
+      url: location.origin,
+    });
+    this.hud.setOnReconnect(() => void this.reconnect());
 
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.keys = this.input.keyboard!.addKeys('A,D,W,S') as Record<
@@ -63,15 +54,61 @@ export class GameScene extends Phaser.Scene {
       Phaser.Input.Keyboard.Key
     >;
 
-    room.onLeave(() => this.showDisconnect());
+    try {
+      this.attachRoom(await this.client.joinOrCreate('map'));
+    } catch {
+      this.hud.setConnection('disconnected');
+    }
+  }
+
+  private attachRoom(room: Room): void {
+    this.unwire?.();
+    for (const sprite of this.sprites.values()) sprite.destroy();
+    this.sprites.clear();
+
+    this.room = room;
+    const prediction = createPrediction(room);
+    prediction.attach();
+    this.prediction = prediction;
+    this.predicted = false;
+    this.frozen = false;
+    this.unwire = wireRoom(this.hud, room);
+
+    room.onLeave(() => {
+      this.frozen = true; // the canvas keeps the last frame: the world holds still at last known positions
+      this.cameras.main.stopFollow();
+    });
 
     if (import.meta.env.DEV) installDevtools(room, prediction);
+  }
+
+  private async reconnect(): Promise<void> {
+    this.hud.setConnection('joining');
+    const token = this.room?.reconnectionToken;
+    if (!token) {
+      this.hud.setConnection('disconnected');
+      return;
+    }
+    let next: Room;
+    try {
+      next = await this.client.reconnect(token);
+    } catch {
+      // the server keeps no session for the token, so rejoining is the path that actually runs
+      try {
+        next = await this.client.joinOrCreate('map');
+      } catch {
+        this.hud.setConnection('disconnected');
+        return;
+      }
+    }
+    this.attachRoom(next);
   }
 
   update(): void {
     const room = this.room;
     const prediction = this.prediction;
     if (!room || !prediction) return;
+    if (this.frozen) return;
     if (!this.predicted) this.predicted = prediction.attachLocal(); // self may not be in state yet
 
     const left = this.cursors.left.isDown || this.keys.A!.isDown;
@@ -96,6 +133,7 @@ export class GameScene extends Phaser.Scene {
     if (!players) return;
 
     const live = new Set<string>();
+    const plates: NameplatePos[] = [];
     players.forEach((player: NetPlayer, key: string) => {
       live.add(key);
       const local = key === room.sessionId;
@@ -113,31 +151,14 @@ export class GameScene extends Phaser.Scene {
       sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2);
       sprite.setTexture(texture);
       sprite.setFlipX(facing < 0);
+      plates.push({ id: key, name: player.name, local, worldX: pos.x, worldY: pos.y });
     });
+    this.hud.setNameplates(plates, this.cameras.main.scrollX);
 
     for (const [key, sprite] of this.sprites) {
       if (live.has(key)) continue;
       sprite.destroy();
       this.sprites.delete(key);
     }
-  }
-
-  private showDisconnect(): void {
-    this.cameras.main.stopFollow();
-    const text = this.add
-      .text(VIEWPORT_W / 2, VIEWPORT_H / 2, 'Disconnected — click to retry', {
-        color: token('--text-primary'),
-        fontSize: '32px',
-      })
-      .setOrigin(0.5)
-      .setDepth(10);
-    const pad = Number.parseInt(token('--space-6'), 10);
-    const bounds = text.getBounds();
-    this.add
-      .graphics()
-      .setDepth(9)
-      .fillStyle(tokenColor('--surface-panel'))
-      .fillRect(bounds.x - pad, bounds.y - pad, bounds.width + pad * 2, bounds.height + pad * 2);
-    this.input.once('pointerdown', () => location.reload());
   }
 }

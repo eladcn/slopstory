@@ -1,6 +1,8 @@
 import { type Client, type StepContext, Room } from '@colyseus/core';
 import {
   MAIN_WORLD,
+  MAX_PLAYERS,
+  PLAYER_NAMES,
   TICK_MS,
   playerAnim,
   sanitizeInput,
@@ -14,6 +16,9 @@ const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false };
 
 export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   autoDispose = false;
+
+  // the HUD promises `/8`; the room is what makes that number true
+  maxClients = MAX_PLAYERS;
 
   inputs = this.defineInput(MoveInputSchema, { bufferMaxSize: 8 });
 
@@ -47,6 +52,7 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.facing = 1;
     player.onGround = true;
     player.anim = 'idle';
+    player.name = PLAYER_NAMES[this.state.players.size % PLAYER_NAMES.length]!;
     this.state.players.set(client.sessionId, player);
   }
 

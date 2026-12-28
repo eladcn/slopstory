@@ -119,6 +119,25 @@ async function driveUntil(
 
 const distinct = (values: number[]): number => new Set(values.map((v) => v.toFixed(3))).size;
 
+/**
+ * Launch from just LEFT of the slab: the arc's descent crosses the slab's top ~0.50 s after takeoff,
+ * by which time the run has carried the body ~130 px on, so landing inside the slab's 320 px needs a
+ * launch from this narrow band. From anywhere else the rule walks to the band and jumps when grounded.
+ */
+const MOUNT_FROM = { min: ledge.x - 20, max: ledge.x + 60 };
+
+/**
+ * Walk to the launch band and jump from it, re-approaching if the jump is missed. A fixed hop phase
+ * resonates with the server's 33 ms tick and can carry the avatar clean past the slab to the world's
+ * right wall, so the rule reads position instead of counting frames.
+ */
+const mountLedgeInput = (p: NetPlayer): MoveInput => {
+  const inside = p.x >= MOUNT_FROM.min && p.x <= MOUNT_FROM.max;
+  const moveX = p.x < MOUNT_FROM.min ? 1 : inside ? 1 : -1;
+  return { moveX, jump: inside && p.onGround, up: false, down: false };
+};
+const MOUNT_LEDGE = (p: NetPlayer): boolean => p.onGround && p.y === LEDGE_STAND_Y;
+
 beforeAll(async () => {
   server = await startTestServer();
 }, 60_000);
@@ -216,19 +235,7 @@ describe('client prediction', () => {
     const id = a.sessionId;
 
     // run right, hopping until the avatar is standing on the ledge
-    await driveUntil(
-      pa,
-      a,
-      id,
-      'stood on the ledge',
-      (p) => p.onGround && p.y === LEDGE_STAND_Y,
-      (p, f) => ({
-        moveX: 1,
-        jump: p.onGround && f % 4 === 0,
-        up: false,
-        down: false,
-      }),
-    );
+    await driveUntil(pa, a, id, 'stood on the ledge', MOUNT_LEDGE, mountLedgeInput);
 
     // run to the ledge's right edge, then jump off it still running right
     await driveUntil(
@@ -293,19 +300,7 @@ describe('drop-through and ladders over the real server', () => {
     const id = a.sessionId;
 
     // mount the ledge with the same hop-run the ledge test uses
-    await driveUntil(
-      pa,
-      a,
-      id,
-      'stood on the ledge',
-      (p) => p.onGround && p.y === LEDGE_STAND_Y,
-      (p, f) => ({
-        moveX: 1,
-        jump: p.onGround && f % 4 === 0,
-        up: false,
-        down: false,
-      }),
-    );
+    await driveUntil(pa, a, id, 'stood on the ledge', MOUNT_LEDGE, mountLedgeInput);
 
     const t0 = performance.now();
     await driveUntil(

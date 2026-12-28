@@ -1,0 +1,490 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
+import { MAIN_WORLD, MAX_PLAYERS, PLAYER_NAMES, VIEWPORT_H } from '@slopstory/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
+import { createHud, type Hud, type NameplatePos, wireRoom } from '../src/hud';
+import { createPrediction, type Prediction } from '../src/prediction';
+import type { Room } from '@colyseus/sdk';
+
+// Node's global WebSocket has no terminate()/pong hook, so the clients here ride `ws` (see reap.test.ts).
+delete (globalThis as { WebSocket?: unknown }).WebSocket;
+const { Client } = await import('@colyseus/sdk');
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const tokensCss = readFileSync(path.join(repoRoot, 'design/system/tokens.css'), 'utf8');
+const ORIGIN = 'http://localhost:2567'; // the address the design's callout quotes
+const PIP = `${PLAYER_NAMES[0]} · You`;
+const JO = PLAYER_NAMES[1]!;
+
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const text = (el: Element | null | undefined): string => el?.textContent ?? '';
+
+async function until(what: string, probe: () => boolean, ms = 5000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!probe()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await wait(10);
+  }
+}
+
+interface Mounted {
+  dom: JSDOM;
+  doc: Document;
+  root: HTMLElement;
+  hud: Hud;
+}
+
+function mount(mapName: string = MAIN_WORLD.name): Mounted {
+  const dom = new JSDOM('<div id="app"></div>', { url: ORIGIN });
+  const doc = dom.window.document;
+  const root = doc.getElementById('app')!;
+  return { dom, doc, root, hud: createHud(root, { mapName, url: dom.window.location.origin }) };
+}
+
+function key(m: Mounted, code: string): KeyboardEvent {
+  const event = new m.dom.window.KeyboardEvent('keydown', {
+    code,
+    bubbles: true,
+    cancelable: true,
+  });
+  m.doc.dispatchEvent(event);
+  return event;
+}
+
+const pill = (root: HTMLElement): string => text(root.querySelector('.pill'));
+const pillClass = (root: HTMLElement): string => root.querySelector('.pill')?.className ?? '';
+const rosterLabel = (root: HTMLElement): string =>
+  text(root.querySelector('.hud-right .label:not(.skeleton)'));
+const rosterRows = (root: HTMLElement): Element[] => [
+  ...root.querySelectorAll('.roster .roster__row'),
+];
+const plate = (root: HTMLElement, name: string): HTMLElement => {
+  const el = [...root.querySelectorAll('.nameplate')].find((p) => text(p) === name);
+  if (!el) throw new Error(`no nameplate reading ${name}`);
+  return el as HTMLElement;
+};
+
+interface NetPlayer {
+  x: number;
+  y: number;
+  name: string;
+}
+
+const raw = (room: Room, id: string): NetPlayer | undefined =>
+  room.state?.players?.get(id) as NetPlayer | undefined;
+
+function socketOf(room: Room): { terminate(): void } {
+  const ws = (room.connection.transport as { ws?: { terminate(): void } }).ws;
+  if (!ws) throw new Error('room has no ws socket to terminate');
+  return ws;
+}
+
+async function hold(prediction: Prediction, ms: number, moveX: -1 | 0 | 1): Promise<void> {
+  const deadline = performance.now() + ms;
+  while (performance.now() < deadline) {
+    prediction.step(prediction.predict.tick(performance.now()), moveX, false);
+    await wait(16);
+  }
+}
+
+async function attach(prediction: Prediction): Promise<void> {
+  prediction.attach();
+  for (let i = 0; i < 200 && !prediction.attachLocal(); i++) await wait(16);
+  expect(prediction.attachLocal()).toBe(true);
+}
+
+let server: TestServer;
+const joined: Room[] = [];
+
+async function join(): Promise<Room> {
+  const room = await new Client(BASE_URL(server.port)).joinOrCreate('map');
+  joined.push(room);
+  return room;
+}
+
+// The room never disposes, so every test hands its seats back: names are dealt in join order.
+async function leave(...rooms: Room[]): Promise<void> {
+  await Promise.allSettled(rooms.map((room) => room.leave(true)));
+}
+
+/** The SDK only retries a room that has been up past `reconnection.minUptime` (5 s). */
+const UPTIME_MS = 5300;
+
+beforeAll(async () => {
+  server = await startTestServer();
+}, 60_000);
+
+afterAll(async () => {
+  await leave(...joined);
+  await server?.stop();
+});
+
+describe('game HUD', () => {
+  it('opens on the loading mock: Joining pill, skeleton roster, plaque and hint in place', () => {
+    const { root, hud } = mount();
+
+    expect(pill(root)).toBe('Joining');
+    expect(pillClass(root)).toBe('pill pill--warn');
+
+    const panel = root.querySelector('.hud-right .panel')!;
+    expect(panel.getAttribute('role')).toBe('status');
+    expect(panel.getAttribute('aria-live')).toBe('polite');
+    expect(panel.getAttribute('aria-label')).toBe('Players in this map');
+    expect(panel.getAttribute('aria-busy')).toBe('true');
+    expect(text(panel.querySelector('.visually-hidden'))).toBe('Loading player list');
+    expect(panel.querySelectorAll('.skeleton[aria-hidden="true"]').length).toBe(2);
+
+    expect(text(root.querySelector('.hud-map .hud-map__name'))).toBe(MAIN_WORLD.name);
+    expect(text(root.querySelector('.hud-map__sub'))).toBe('Map 1 of 1');
+    expect(text(root.querySelector('.hud-controls .label'))).toBe('Controls');
+    expect(text(root.querySelector('.hud-me .label'))).toBe('You');
+    expect(root.querySelector('.hud-callout[role="status"]')?.hasAttribute('hidden')).toBe(true);
+    expect(root.querySelector('[role="alertdialog"]')?.hasAttribute('hidden')).toBe(true);
+
+    hud.destroy();
+  });
+
+  it('reads Connected with both players named within a second of joining', async () => {
+    const a = await join();
+    const { root, hud } = mount();
+    const unwire = wireRoom(hud, a);
+
+    // a join that has already landed still has to move the pill: no state message is coming
+    const wired = Date.now();
+    await until('the pill to say Connected', () => pill(root) === 'Connected', 1000);
+    expect(Date.now() - wired).toBeLessThan(1000);
+    expect(rosterLabel(root)).toBe(`Players 1/${MAX_PLAYERS}`);
+    expect(root.querySelectorAll('.skeleton').length).toBe(0);
+    expect(root.querySelector('.hud-right .panel')?.getAttribute('aria-busy')).toBeNull();
+
+    const peerJoinedAt = Date.now();
+    const b = await join();
+    await until(
+      'the second player in the roster',
+      () => rosterLabel(root) === `Players 2/${MAX_PLAYERS}`,
+      1000,
+    );
+    expect(Date.now() - peerJoinedAt).toBeLessThan(1000);
+
+    expect(rosterRows(root).map(text)).toEqual([PIP, JO]);
+    expect(rosterRows(root)[0]?.querySelector('.roster__swatch')).toBeTruthy();
+    expect(rosterRows(root)[0]?.className).toBe('roster__row roster__row--you');
+    expect(text(root.querySelector('.hud-me .roster__row'))).toBe(PLAYER_NAMES[0]);
+
+    // a screen reader hears the roster once: an unchanged roster touches no node in the live region
+    const row = rosterRows(root)[0];
+    const label = root.querySelector('.hud-right .label:not(.skeleton)');
+    const same = [
+      { id: a.sessionId, name: PLAYER_NAMES[0]!, local: true },
+      { id: b.sessionId, name: JO, local: false },
+    ];
+    hud.setRoster(same);
+    hud.setRoster(same);
+    expect(rosterRows(root)[0]).toBe(row);
+    expect(root.querySelector('.hud-right .label:not(.skeleton)')).toBe(label);
+
+    unwire();
+    hud.destroy();
+    await leave(a, b);
+  }, 30_000);
+
+  it('drops a hard-killed player from the roster within a second', async () => {
+    const a = await join();
+    const b = await join();
+    const { root, hud } = mount();
+    const unwire = wireRoom(hud, a);
+    await until('the connected roster', () => rosterLabel(root) === `Players 2/${MAX_PLAYERS}`);
+
+    const started = Date.now();
+    await b.leave(false); // no consent: the server drops the socket, the survivor just loses a row
+    await until('the roster to shrink', () => rosterRows(root).length === 1, 1000);
+
+    expect(rosterLabel(root)).toBe(`Players 1/${MAX_PLAYERS}`);
+    expect(rosterRows(root).map(text)).toEqual([PIP]);
+    expect(Date.now() - started).toBeLessThan(1000);
+
+    unwire();
+    hud.destroy();
+    await leave(a);
+  }, 30_000);
+
+  it('shows the only-one-here callout with the URL, and hides it on a join or Escape', async () => {
+    const a = await join();
+    const { root, hud, doc, dom } = mount();
+    const unwire = wireRoom(hud, a);
+    const callout = root.querySelector<HTMLElement>('.hud-callout[role="status"]')!;
+
+    await until('the single-player roster', () => rosterLabel(root) === `Players 1/${MAX_PLAYERS}`);
+    expect(callout.hidden).toBe(false);
+    expect(text(callout.querySelector('.hud-map__name'))).toBe('You are the only one here');
+    expect(text(callout.querySelector('div:nth-child(2)'))).toBe(
+      'Open this address in a second tab to bring a friend into the same map.',
+    );
+    expect(text(callout.querySelector('.callout__url'))).toBe(ORIGIN);
+    expect(callout.getAttribute('role')).toBe('status');
+
+    const b = await join();
+    await until('the second player', () => rosterLabel(root) === `Players 2/${MAX_PLAYERS}`);
+    expect(callout.hidden).toBe(true);
+
+    await b.leave(false);
+    await until(
+      'the roster to drop back to one',
+      () => rosterLabel(root) === `Players 1/${MAX_PLAYERS}`,
+    );
+    expect(callout.hidden).toBe(false); // the dismissal resets when the count goes above one again
+
+    key({ dom, doc, root, hud }, 'Escape');
+    expect(callout.hidden).toBe(true);
+
+    unwire();
+    hud.destroy();
+    await leave(a, b);
+  }, 30_000);
+
+  it('shows Reconnecting on a drop with the roster kept and the world frozen at last positions', async () => {
+    const joinedAt = Date.now();
+    const { a, b } = await joinPair();
+    const { root, hud } = mount();
+    const unwire = wireRoom(hud, a);
+    await until('the connected roster', () => rosterLabel(root) === `Players 2/${MAX_PLAYERS}`);
+
+    const pa = createPrediction(a);
+    const pb = createPrediction(b);
+    await attach(pa);
+    await attach(pb);
+
+    // the scene's own frame loop: nameplates follow the lerped positions the client renders
+    const feed = (): void => {
+      const plates: NameplatePos[] = [];
+      a.state.players.forEach((player: NetPlayer, id: string) => {
+        const pos = pa.renderPos(id) ?? player;
+        plates.push({
+          id,
+          name: player.name,
+          local: id === a.sessionId,
+          worldX: pos.x,
+          worldY: pos.y,
+        });
+      });
+      hud.setNameplates(plates, 0);
+    };
+    feed();
+    const remoteRow = text(rosterRows(root)[1]);
+    const leftBefore = plate(root, remoteRow).style.left;
+    const serverXBefore = raw(b, b.sessionId)!.x;
+
+    let pillAtDrop = '';
+    let rosterAtDrop = '';
+    a.onDrop.once(() => {
+      pillAtDrop = pill(root);
+      rosterAtDrop = rosterLabel(root);
+    });
+
+    await wait(Math.max(0, UPTIME_MS - (Date.now() - joinedAt)));
+    socketOf(a).terminate();
+    await hold(pb, 1200, 1); // the peer keeps running on the server while this client holds its frame
+    feed();
+
+    expect(pillAtDrop).toBe('Reconnecting');
+    expect(rosterAtDrop).toBe(`Players 2/${MAX_PLAYERS}`);
+    expect(raw(b, b.sessionId)!.x).toBeGreaterThan(serverXBefore); // the world did move on
+    expect(plate(root, remoteRow).style.left).toBe(leftBefore); // and it is still shown where it was
+    expect(pill(root)).not.toBe('Connected');
+
+    unwire();
+    hud.destroy();
+    await leave(a, b);
+  }, 30_000);
+
+  it('offers a focus-trapped Reconnect dialog when the re-attach fails, and rejoining recovers', async () => {
+    const joinedAt = Date.now();
+    const { a, b } = await joinPair();
+    const { root, hud, doc, dom } = mount();
+    let unwire = wireRoom(hud, a);
+    let reentered: Room | undefined;
+
+    // the same flow GameScene runs on the button: reconnect by token, fall back to joining again
+    hud.setOnReconnect(() => {
+      hud.setConnection('joining');
+      const client = new Client(BASE_URL(server.port));
+      void (async () => {
+        let next: Room;
+        try {
+          next = await client.reconnect(a.reconnectionToken);
+        } catch {
+          next = await client.joinOrCreate('map');
+        }
+        joined.push(next);
+        reentered = next;
+        unwire();
+        unwire = wireRoom(hud, next);
+      })();
+    });
+
+    await until('the connected roster', () => rosterLabel(root) === `Players 2/${MAX_PLAYERS}`);
+
+    let pillAtDrop = '';
+    a.onDrop.once(() => {
+      pillAtDrop = pill(root); // what the pill reads while the SDK is still trying
+    });
+
+    await wait(Math.max(0, UPTIME_MS - (Date.now() - joinedAt)));
+    socketOf(a).terminate(); // abnormal close: the SDK drops, burns its retries and leaves with 4003
+
+    const dialog = root.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    await until('the lost-connection dialog', () => !dialog.hidden);
+    const reconnect = dialog.querySelector<HTMLButtonElement>('button')!;
+
+    expect(pill(root)).toBe('Disconnected');
+    expect(pillClass(root)).toBe('pill pill--bad');
+    expect(root.querySelector<HTMLElement>('.scrim')?.hidden).toBe(false);
+    expect(root.querySelector<HTMLElement>('.hud-right .panel')?.hidden).toBe(true);
+    // the roster keeps its last names while the world is held, it only goes quiet
+    expect(rosterLabel(root)).toBe(`Players 2/${MAX_PLAYERS}`);
+    expect(rosterRows(root).map(text)).toEqual([PIP, JO]);
+    expect(pillAtDrop).toBe('Reconnecting');
+    expect(text(dialog.querySelector('.hud-map__name'))).toBe('Lost connection');
+    expect(text(dialog.querySelector('div:not(.hud-map__name)'))).toContain(MAIN_WORLD.name);
+    expect(doc.activeElement).toBe(reconnect);
+    expect(root.querySelectorAll('button, [tabindex]').length).toBe(1);
+
+    expect(key({ dom, doc, root, hud }, 'Tab').defaultPrevented).toBe(true);
+    expect(doc.activeElement).toBe(reconnect); // one stop, trapped inside the dialog
+    key({ dom, doc, root, hud }, 'Escape');
+    expect(dialog.hidden).toBe(false); // nowhere else to go, so Escape does nothing
+
+    // Enter and Space activate it on their own: it is a real button, not a styled span
+    expect(reconnect.tagName).toBe('BUTTON');
+    expect(reconnect.type).toBe('button');
+    expect(reconnect.className).toBe('button button--primary');
+    expect(reconnect.textContent).toBe('Reconnect');
+
+    reconnect.click();
+    await until('the rejoin', () => pill(root) === 'Connected' && rosterRows(root).length > 0);
+    expect(dialog.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('.scrim')?.hidden).toBe(true);
+    expect(rosterRows(root).some((row) => text(row).endsWith(' · You'))).toBe(true);
+
+    // The transport's own auto-reconnect can never succeed against this room — the server never calls
+    // allowReconnection() — so the SDK's success signal is what stands in for a successful re-attach.
+    hud.setConnection('reconnecting');
+    expect(pill(root)).toBe('Reconnecting');
+    reentered!.onReconnect.invoke();
+    expect(pill(root)).toBe('Connected');
+    expect(pillClass(root)).toBe('pill pill--ok');
+
+    unwire();
+    hud.destroy();
+    await leave(a, b, reentered!);
+  }, 30_000);
+
+  it('hides the controls hint under H, remembers it next visit, and never eats a movement key', () => {
+    const first = mount();
+    const hint = first.root.querySelector<HTMLElement>('.hud-controls')!;
+    expect(hint.hidden).toBe(false);
+
+    key(first, 'KeyH');
+    expect(hint.hidden).toBe(true);
+
+    const secondRoot = first.doc.createElement('div');
+    first.doc.body.append(secondRoot);
+    const second = createHud(secondRoot, { mapName: MAIN_WORLD.name, url: ORIGIN });
+    expect(secondRoot.querySelector<HTMLElement>('.hud-controls')?.hidden).toBe(true);
+
+    for (const code of ['ArrowLeft', 'ArrowRight', 'Space', 'ArrowUp', 'ArrowDown', 'KeyW']) {
+      expect(key(first, code).defaultPrevented).toBe(false);
+    }
+
+    second.destroy();
+    first.hud.destroy();
+  });
+
+  it('renders the high-contrast skin the design draws, not one it promises', () => {
+    const { root, hud } = mount();
+    expect(root.dataset.skin).toBeUndefined();
+    hud.setSkin('high-contrast');
+    expect(root.getAttribute('data-skin')).toBe('high-contrast');
+    expect(tokensCss).toMatch(/\[data-skin="high-contrast"\]\s*\{[^}]*--surface-panel:\s*#000000/);
+    hud.destroy();
+  });
+
+  it('carries the design copy verbatim, with the map name interpolated', () => {
+    const { root, hud } = mount();
+    const hint = root.querySelector('.hud-controls')!;
+
+    expect(text(root.querySelector('.hud-map .hud-map__name'))).toBe(MAIN_WORLD.name);
+    expect(text(root.querySelector('.hud-map__sub'))).toBe('Map 1 of 1');
+    expect(text(hint.querySelector('.label'))).toBe('Controls');
+    expect([...hint.querySelectorAll('.kbd')].map(text)).toEqual([
+      '←',
+      '→',
+      'Space',
+      '↓',
+      'Space',
+      '↑',
+      'H',
+    ]);
+    const hintText = text(hint);
+    for (const copy of ['Run', 'Jump', 'Drop through', 'Climb ladder', 'Hide this']) {
+      expect(hintText).toContain(copy);
+    }
+    expect(text(root.querySelector('.hud-me .label'))).toBe('You');
+    expect(text(root.querySelector('.hud-callout .hud-map__name'))).toBe(
+      'You are the only one here',
+    );
+    expect(text(root.querySelector('[role="alertdialog"] .hud-map__name'))).toBe('Lost connection');
+    expect(text(root.querySelector('[role="alertdialog"] div:not(.hud-map__name)'))).toBe(
+      `Your character has been left in ${MAIN_WORLD.name}. Reconnect to carry on where you stopped.`,
+    );
+    expect(
+      root.querySelector('[role="alertdialog"] .hud-map__name')?.getAttribute('style'),
+    ).toContain('var(--state-danger)');
+    for (const selector of ['.hud-map', '.hud-right .panel', '.hud-controls', '.hud-me']) {
+      expect(root.querySelector(selector)?.className).toContain('panel');
+    }
+
+    hud.setNameplates(
+      [
+        { id: 'me', name: PLAYER_NAMES[0]!, local: true, worldX: 100, worldY: 200 },
+        { id: 'other', name: JO, local: false, worldX: 400, worldY: 300 },
+      ],
+      50,
+    );
+    expect([...root.querySelectorAll('.nameplate')].map(text)).toEqual([
+      `You · ${PLAYER_NAMES[0]}`,
+      JO,
+    ]);
+    const local = plate(root, `You · ${PLAYER_NAMES[0]}`);
+    expect(local.className).toBe('nameplate nameplate--local');
+    expect(local.style.left).toBe(`${100 + 12 - 50}px`);
+    expect(local.style.bottom).toBe(`${VIEWPORT_H - 200 + 8}px`);
+    expect(plate(root, JO).className).toBe('nameplate nameplate--remote');
+
+    // the dialog body carries the live map name, not a string copied out of the mock
+    const other = mount('Otherwood');
+    expect(
+      text(other.root.querySelector('[role="alertdialog"] div:not(.hud-map__name)')),
+    ).toContain('Otherwood');
+
+    hud.destroy();
+    other.hud.destroy();
+  });
+});
+
+async function joinPair(): Promise<{ a: Room; b: Room }> {
+  const a = await join();
+  const b = await join();
+  for (
+    let i = 0;
+    i < 500 && !(a.state.players.has(b.sessionId) && b.state.players.has(a.sessionId));
+    i++
+  ) {
+    await wait(20);
+  }
+  expect(a.state.players.has(b.sessionId)).toBe(true);
+  return { a, b };
+}
