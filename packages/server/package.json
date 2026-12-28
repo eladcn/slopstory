@@ -1,0 +1,22 @@
+{
+  "name": "@slopstory/server",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "echo server runs from source via tsx"
+  },
+  "dependencies": {
+    "@colyseus/core": "^0.18",
+    "@colyseus/schema": "^5",
+    "@colyseus/ws-transport": "^0.18",
+    "@slopstory/shared": "*",
+    "express": "^5"
+  },
+  "devDependencies": {
+    "tsx": "^4",
+    "vite": "^7"
+  }
+}

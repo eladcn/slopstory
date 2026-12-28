@@ -1,0 +1,7 @@
+dist
+node_modules
+coverage
+package-lock.json
+
+# Designer's mocks and design system are authored as-is; reformatting them is not our call.
+design/
