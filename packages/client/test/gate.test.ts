@@ -87,6 +87,11 @@ const errorOf = (m: Mounted, name: string): string =>
   text(input(m, name).closest('.field')?.querySelector('.field__error'));
 const allErrors = (m: Mounted): string[] =>
   [...m.root.querySelectorAll<HTMLElement>('.field__error')].map(text);
+// jsdom runs no cascade, so the inline style.display is what a browser would compute for the slot
+const errorEl = (m: Mounted, name: string): HTMLElement =>
+  input(m, name).closest('.field')!.querySelector<HTMLElement>('.field__error')!;
+const errorDisplays = (m: Mounted): string[] =>
+  [...m.root.querySelectorAll<HTMLElement>('.field__error')].map((el) => el.style.display);
 const status = (m: Mounted): HTMLElement => m.root.querySelector<HTMLElement>('.status-line')!;
 const pill = (m: Mounted): HTMLElement => m.root.querySelector<HTMLElement>('.pill')!;
 const visible = (m: Mounted, selector: string): boolean =>
@@ -182,6 +187,13 @@ describe('the entry gate', () => {
     expect(m.root.querySelector('[role="dialog"]')).not.toBeNull();
     expect(m.enters).toEqual([]);
     expect(allErrors(m).filter((t) => t !== '')).toEqual([NAME_TAKEN]); // nothing the server did not send
+    expect(errorEl(m, 'handle').hasAttribute('hidden')).toBe(false);
+    expect(errorEl(m, 'handle').style.display).not.toBe('none'); // the words are actually visible
+    expect(errorEl(m, 'password').style.display).toBe('none');
+
+    tab(m, 'Create account').click(); // selectTab -> clearErrors must re-hide the slot completely
+    expect(errorDisplays(m)).toEqual(['none', 'none']);
+    expect(allErrors(m)).toEqual(['', '']);
 
     const post = m.calls.find((c) => c.url === '/auth/register')!;
     expect(post.init?.method).toBe('POST');
@@ -201,6 +213,8 @@ describe('the entry gate', () => {
     await submit(m, 'pip', '1234');
 
     expect(errorOf(m, 'password')).toBe(weak);
+    expect(errorEl(m, 'password').hasAttribute('hidden')).toBe(false);
+    expect(errorEl(m, 'password').style.display).not.toBe('none');
     expect(errorOf(m, 'handle')).toBe('');
     expect(input(m, 'password').getAttribute('aria-invalid')).toBe('true');
     expect(input(m, 'password').getAttribute('aria-describedby')).toContain('-password-error');

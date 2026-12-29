@@ -191,7 +191,7 @@ export function mountGate(root: HTMLElement, onEnter: (mode: EnterMode) => void)
     hide(pill, true);
     putLine(GUEST_NOTE); // what the mock says in this slot is about passwords; not ours to invent
     error[which].textContent = message; // the server's string, never a re-phrasing of it
-    error[which].hidden = false;
+    hide(error[which], false);
     field[which].setAttribute('aria-invalid', 'true');
     field[which].setAttribute('aria-describedby', error[which].id);
     field[which].focus();
