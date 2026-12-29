@@ -19,6 +19,7 @@ export const Player = schema(
     vy: t.number(),
     facing: t.number(),
     onGround: t.boolean(),
+    /** 'idle' | 'run' | 'jump' | 'climb' from `playerAnim`, plus 'dead' — the flat pose only the room sets. */
     anim: t.string(),
     name: t.string(),
     // server-owned: no client path writes these, the HUD only prints what arrives

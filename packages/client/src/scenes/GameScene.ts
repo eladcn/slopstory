@@ -94,7 +94,11 @@ export class GameScene extends Phaser.Scene {
       this.cameras.main.stopFollow();
     });
 
-    if (import.meta.env.DEV) installDevtools(room, prediction);
+    if (import.meta.env.DEV)
+      installDevtools(room, prediction, (id) => {
+        const sprite = this.sprites.get(id);
+        return sprite ? { rotation: sprite.rotation, texture: sprite.texture.key } : undefined;
+      });
   }
 
   private async reconnect(): Promise<void> {
@@ -154,9 +158,15 @@ export class GameScene extends Phaser.Scene {
       const local = key === room.sessionId;
       const pos = prediction.renderPos(key) ?? player;
       // local anim/facing come off the predicted sim, so they never wait a round trip; facing is never interpolated
-      const anim = local && this.predicted ? prediction.localAnim() : player.anim;
+      const anim =
+        player.anim === 'dead'
+          ? 'dead'
+          : local && this.predicted
+            ? prediction.localAnim()
+            : player.anim;
       const facing = local && this.predicted ? prediction.localFacing() : player.facing;
-      const texture = `avatar-${anim}-${local ? 'local' : 'remote'}`;
+      // the flat pose is the idle art on its side: same texture, same 2 px ink outline, no new asset
+      const texture = `avatar-${anim === 'dead' ? 'idle' : anim}-${local ? 'local' : 'remote'}`;
       let sprite = this.sprites.get(key);
       if (!sprite) {
         sprite = this.add.sprite(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2, texture);
@@ -165,6 +175,7 @@ export class GameScene extends Phaser.Scene {
       }
       sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2);
       sprite.setTexture(texture);
+      sprite.setRotation(anim === 'dead' ? Math.PI / 2 : 0);
       sprite.setFlipX(facing < 0);
       plates.push({ id: key, name: player.name, local, worldX: pos.x, worldY: pos.y });
       // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it

@@ -23,6 +23,12 @@ interface SelfNumbers {
   exp: number;
   hp: number;
   maxHp: number;
+  dead: boolean;
+}
+
+interface DevtoolPose {
+  rotation: number;
+  texture: string;
 }
 
 declare global {
@@ -33,13 +39,18 @@ declare global {
       remote: (id: string) => { x: number; y: number } | undefined;
       peers: () => string[];
       monsters: () => DevtoolMonster[];
+      pose: (id: string) => DevtoolPose | undefined;
       input: (moveX: number, jump: boolean, down?: boolean, up?: boolean) => void;
       stop: () => void;
     };
   }
 }
 
-export function installDevtools(room: Room, prediction: Prediction): void {
+export function installDevtools(
+  room: Room,
+  prediction: Prediction,
+  readPose: (id: string) => DevtoolPose | undefined,
+): void {
   window.__slop = {
     // drawn local position + the server's raw x, so prediction and authority are comparable from the console
     state: () => {
@@ -54,11 +65,21 @@ export function installDevtools(room: Room, prediction: Prediction): void {
       };
     },
     remote: (id) => prediction.renderPos(id),
+    // what the local sprite really wears and how it lies — how the smoke test reads the flat pose
+    pose: readPose,
     // the server's own progression numbers for this seat; undefined until the first patch carries them
     self: () => {
-      const entry = room.state?.players?.get(room.sessionId) as SelfNumbers | undefined;
+      // the wire carries anim, not dead: the anim is the one death signal the schema allows
+      const entry = room.state?.players?.get(room.sessionId) as
+        { level: number; exp: number; hp: number; maxHp: number; anim: string } | undefined;
       return entry
-        ? { level: entry.level, exp: entry.exp, hp: entry.hp, maxHp: entry.maxHp }
+        ? {
+            level: entry.level,
+            exp: entry.exp,
+            hp: entry.hp,
+            maxHp: entry.maxHp,
+            dead: entry.anim === 'dead',
+          }
         : undefined;
     },
     // ids the client has been told about, self included — the two-tab check needs a peer id to read

@@ -1,4 +1,4 @@
-import { PLAYER_H, PLAYER_W } from './constants';
+import { HURT_INVULN_MS, PLAYER_H, PLAYER_W, TOUCH_DAMAGE } from './constants';
 import { stepPlayer, type PlayerSim } from './movement';
 import type { MonsterKind } from './monsterData';
 import type { World } from './world';
@@ -55,4 +55,37 @@ export function spawnMonster(id: string, kind: MonsterKind, world: World): Monst
 export function stepMonster(m: MonsterSim, world: World, dt: number): void {
   if (m.dir > 0 ? m.x + PLAYER_W >= m.patrolX1 : m.x <= m.patrolX0) m.dir = (m.dir * -1) as 1 | -1;
   stepPlayer(m, { moveX: m.dir, jump: false, up: false, down: false }, world, dt);
+}
+
+/**
+ * The server's own player body: the shared sim plus the hit points and the hurt clock the room owns.
+ * `dead`, `lastHurtAt` and `deadAt` live here and nowhere else — the wire carries none of them.
+ */
+export interface TouchPlayerSim extends PlayerSim {
+  hp: number;
+  dead: boolean;
+  /** ms stamp of the last touch landed; `undefined` means never hurt, so the first touch always lands.
+   * A 0-valued stamp would read as "hurt at epoch" and silently swallow a hit on a room younger than the invuln window. */
+  lastHurtAt?: number;
+  /** ms stamp of the touch that killed; the room's tick compares it against the clock to respawn. */
+  deadAt?: number;
+}
+
+/**
+ * One touch pass: a live player overlapping a live mob loses one discrete hit of HP per
+ * `HURT_INVULN_MS`. Pure over its arguments like `stepPlayer`/`stepMonster` — it mutates only the
+ * sim it is handed and takes the clock as `now`, never reading a timer. Death is stamped in the
+ * same call that lands the killing hit, so the room's input gate sees it this very tick.
+ */
+export function applyTouch(p: TouchPlayerSim, m: MonsterSim, now: number): void {
+  if (p.dead || m.hp <= 0) return; // a body takes no more hits; a mob killed the same tick it touches deals nothing
+  const overlapping = Math.abs(p.x - m.x) < PLAYER_W && Math.abs(p.y - m.y) < PLAYER_H;
+  if (!overlapping) return;
+  if (p.lastHurtAt !== undefined && now - p.lastHurtAt < HURT_INVULN_MS) return;
+  p.lastHurtAt = now;
+  p.hp = Math.max(0, p.hp - TOUCH_DAMAGE);
+  if (p.hp === 0) {
+    p.dead = true;
+    p.deadAt = now;
+  }
 }
