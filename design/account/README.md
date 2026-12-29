@@ -103,7 +103,8 @@ never appears in the world, so it can be longer.
 ### Continue (544 px)
 
 `Welcome back, Pip` / `Signed in pip`, the body on its shadow with its tag, then a two-column
-`Stats` grid — `Level 4`, `HP 72 / 72`, `EXP 410 / 900`, `Map Fernhollow Glade`,
+`.stats` grid (owned by `design/system/tokens.css` — see System changes) — `Level 4`, `HP 72 / 72`,
+`EXP 410 / 900`, `Map Fernhollow Glade`,
 `Channel 2` — `Last seen 9 hours ago · your place on the map is where you left it`, and
 `Continue as Pip` beside a `Sign in as someone else` text link. Numbers come from the saved
 character (PRD #48 req 6); the screen prints them, it never computes them.
@@ -206,6 +207,18 @@ hero/mob palettes, the parallax bands) is untouched.
   screen uses is named in the system" means. The rules are byte-identical to the copies the
   earlier mocks carry (those are frozen reference and keep their own); identity.html's local
   `max-height`/`overflow` on `.roster` stays mock-local.
+- **`.stats` and `.stats > .label` moved into the system** for the same reason as `.roster*`.
+  They lived only in this mock's `<style>` block, and they are needed by a consumer outside
+  `design/`: the Continue screen is built by the client in PRD #48 step 3 (#72), whose criteria
+  forbid a new token, so the rules had to belong to the system sheet before that task could read
+  them — a client cannot import a per-mock `<style>` block. They are
+  **byte-identical** to the two lines this mock still carries: `design/account/account.html`
+  is a merged design and stays frozen reference with its own copy, and `design/system/`
+  `tokens.css` is now the stylesheet that owns them for every consumer. The grid is the point,
+  not the numbers: an inline `min-width` on a `<span>` is ignored, which is how `LEVEL4` and
+  `MAPFernhollow Glade` reached a render before the grid replaced it. The label column is
+  `calc(var(--tile) * 3)` — wide enough for `Channel` at `--text-xs` — and the row gap is
+  `--space-2`; both are existing tokens, so nothing is added, renamed or repurposed.
 - **Classes:** `.scrim`, `.dialog`, `.dialog__title/__sub/__body/__foot`, `.field`,
   `.field__label`, `.input`, `.field__hint`, `.field__error`, `.field__toggle`, `.tabs`,
   `.tab`, `.looks`, `.look`, `.look__name`, `.look__state`, `.button--ghost`,
