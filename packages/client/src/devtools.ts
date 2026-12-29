@@ -24,6 +24,7 @@ declare global {
       state: () => SelfState;
       remote: (id: string) => { x: number; y: number } | undefined;
       peers: () => string[];
+      account: () => { handle: string };
       monsters: () => DevtoolMonster[];
       input: (moveX: number, jump: boolean, down?: boolean, up?: boolean) => void;
       stop: () => void;
@@ -48,6 +49,11 @@ export function installDevtools(room: Room, prediction: Prediction): void {
     remote: (id) => prediction.renderPos(id),
     // ids the client has been told about, self included — the two-tab check needs a peer id to read
     peers: () => [...(room.state?.players?.keys() ?? [])],
+    // who the server says owns this seat; '' for a guest and before the first patch
+    account: () => ({
+      handle:
+        (room.state?.players?.get(room.sessionId) as { handle?: string } | undefined)?.handle ?? '',
+    }),
     // the wire carries no kind field, so the authored one is read back off the id (`${kind}-${index}`)
     monsters: () => {
       const out: DevtoolMonster[] = [];

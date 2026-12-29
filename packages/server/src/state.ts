@@ -21,6 +21,8 @@ export const Player = schema(
     onGround: t.boolean(),
     anim: t.string(),
     name: t.string(),
+    // server-written only, from client.auth; the client can never claim an identity
+    handle: t.string(),
   },
   'Player',
 );

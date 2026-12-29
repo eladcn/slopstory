@@ -24,13 +24,23 @@ const TOKEN_BYTES = 32;
 // Same work for a handle that does not exist as for one that does, so timing cannot enumerate names.
 const DUMMY_HASH = passwordHash('decoy-password');
 
-function parseCookies(req: express.Request): Record<string, string> {
+function parseCookies(header: string | null | undefined): Record<string, string> {
   const cookies: Record<string, string> = {};
-  for (const pair of (req.headers.cookie ?? '').split(';')) {
+  for (const pair of (header ?? '').split(';')) {
     const at = pair.indexOf('=');
     if (at > 0) cookies[pair.slice(0, at).trim()] = pair.slice(at + 1).trim();
   }
   return cookies;
+}
+
+/**
+ * The signed-in handle behind a raw `Cookie` header value — the same lookup `/auth/me` runs, off the
+ * header string the websocket upgrade carries as well as the HTTP request. `undefined` is a guest.
+ */
+export function handleFromCookie(header: string | null | undefined): string | undefined {
+  const token = parseCookies(header)[COOKIE];
+  if (!token) return undefined;
+  return statements().handleByToken.get(tokenHash(token))?.handle;
 }
 
 function sessionCookie(token: string, maxAge = MAX_AGE): string {
@@ -116,13 +126,13 @@ export function createAuthRouter(): express.Router {
   });
 
   router.post('/logout', (req, res) => {
-    const token = parseCookies(req)[COOKIE];
+    const token = parseCookies(req.headers.cookie)[COOKIE];
     if (token) statements().deleteSession.run(tokenHash(token));
     res.setHeader('Set-Cookie', sessionCookie('', 0)).status(204).end();
   });
 
   router.get('/me', (req, res) => {
-    const token = parseCookies(req)[COOKIE];
+    const token = parseCookies(req.headers.cookie)[COOKIE];
     const row = token ? statements().handleByToken.get(tokenHash(token)) : undefined;
     if (!row) {
       res.status(401).json({});
@@ -135,7 +145,7 @@ export function createAuthRouter(): express.Router {
 }
 
 function accountOf(req: express.Request): SessionAccountRow | undefined {
-  const token = parseCookies(req)[COOKIE];
+  const token = parseCookies(req.headers.cookie)[COOKIE];
   return token ? statements().handleByToken.get(tokenHash(token)) : undefined;
 }
 
