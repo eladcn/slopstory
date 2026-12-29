@@ -92,6 +92,7 @@ const MARKUP = `
         <li><span class="kbd">Space</span> Jump</li>
         <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
         <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
         <li><span class="kbd">H</span> Hide this</li>
       </ul>
     </div>

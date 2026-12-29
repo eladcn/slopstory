@@ -7,8 +7,11 @@ import {
   TICK_MS,
   TICK_STATS_WINDOW,
   playerAnim,
+  respawnMonster,
+  resolveHits,
   sanitizeInput,
   spawnMonster,
+  startSwing,
   stepMonster,
   stepPlayer,
   type MoveInput,
@@ -17,7 +20,7 @@ import {
 } from '@slopstory/shared';
 import { MapState, Monster, MoveInputSchema, Player, TickStats } from './state';
 
-const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false };
+const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
 
 /** The sim → wire copy, field by field like the players' copy in `tick`. */
 function writeMonster(entry: Monster, m: MonsterSim): void {
@@ -72,6 +75,11 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       prevJump: false,
       dropThroughLeftMs: 0,
       climbing: false,
+      prevAttack: false,
+      attackLeftMs: 0,
+      attackCooldownLeftMs: 0,
+      swingId: 0,
+      hitThisSwing: new Set<string>(),
     });
 
     const player = new Player();
@@ -98,7 +106,10 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       // one input per step; the idle frame stops a frozen tab, bufferMaxSize bounds a flood
       const frame = this.inputs.get(sessionId)?.next({ idle: NO_INPUT });
       const input = sanitizeInput(frame);
+      // the press edge is read off the last step's key, which the step below overwrites
+      startSwing(sim, input.attack);
       stepPlayer(sim, input, MAIN_WORLD, ctx.dt);
+      resolveHits(sim, this.monsters.values());
 
       const player = this.state.players.get(sessionId);
       if (!player) continue;
@@ -113,6 +124,21 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
 
     for (const [id, mob] of this.monsters) {
       stepMonster(mob, MAIN_WORLD, ctx.dt);
+
+      if (mob.dead) {
+        // the schema delete and re-add are the announcement: no dead flag crosses the wire
+        if (mob.respawnLeftMs > 0) {
+          if (this.state.monsters.has(id)) this.state.monsters.delete(id);
+          continue;
+        }
+        const kind = MONSTER_KINDS[mob.kind];
+        if (!kind) continue;
+        respawnMonster(mob, kind);
+        const reborn = new Monster();
+        writeMonster(reborn, mob);
+        this.state.monsters.set(id, reborn);
+        continue;
+      }
 
       const entry = this.state.monsters.get(id);
       if (!entry) continue;

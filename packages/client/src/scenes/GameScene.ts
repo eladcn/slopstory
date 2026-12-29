@@ -58,7 +58,7 @@ export class GameScene extends Phaser.Scene {
     this.hud.setOnReconnect(() => void this.reconnect());
 
     this.cursors = this.input.keyboard!.createCursorKeys();
-    this.keys = this.input.keyboard!.addKeys('A,D,W,S') as Record<
+    this.keys = this.input.keyboard!.addKeys('A,D,W,S,J,Z') as Record<
       string,
       Phaser.Input.Keyboard.Key
     >;
@@ -128,6 +128,8 @@ export class GameScene extends Phaser.Scene {
     const up = this.cursors.up.isDown || this.keys.W!.isDown;
     const down = this.cursors.down.isDown || this.keys.S!.isDown;
     const jump = this.cursors.space.isDown || up;
+    // J and Z are the same key to the game (design/combat/README.md: one press, one swing)
+    const attack = this.keys.J!.isDown || this.keys.Z!.isDown;
     const moveX: MoveInput['moveX'] = right === left ? 0 : right ? 1 : -1;
     const held = prediction.externalInput(); // devtools-staged input, held like a pressed key
     // send the due steps first, then read render values — the SDK warns on the reverse order
@@ -137,6 +139,7 @@ export class GameScene extends Phaser.Scene {
       held?.jump ?? jump,
       held?.down ?? down,
       held?.up ?? up,
+      held?.attack ?? attack,
     );
 
     // the frames before the first state message have no players map: input flows, sync waits

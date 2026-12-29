@@ -250,6 +250,7 @@ describe('character throttle', () => {
 describe('the move wire', () => {
   it('carries no name string — the look and kind fields are task #71', () => {
     expect(Object.keys(Object.getPrototypeOf(new MoveInputSchema())).sort()).toEqual([
+      'attack',
       'down',
       'jump',
       'moveX',

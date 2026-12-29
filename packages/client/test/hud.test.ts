@@ -426,10 +426,11 @@ describe('game HUD', () => {
       '↓',
       'Space',
       '↑',
+      'J',
       'H',
     ]);
     const hintText = text(hint);
-    for (const copy of ['Run', 'Jump', 'Drop through', 'Climb ladder', 'Hide this']) {
+    for (const copy of ['Run', 'Jump', 'Drop through', 'Climb ladder', 'Attack', 'Hide this']) {
       expect(hintText).toContain(copy);
     }
     expect(text(root.querySelector('.hud-me .label'))).toBe('You');
