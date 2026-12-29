@@ -226,10 +226,20 @@ describe('throttle', () => {
     }
 
     // the eleventh and twelfth: this input is a duplicate handle, so pre-throttle it would be 409
+    const waits: number[] = [];
     for (const handle of ['burst', 'Burst ']) {
       const throttled = await post(base, '/auth/register', { handle, password: 'longenough' });
       expect(throttled.status).toBe(429);
-      expect(((await throttled.json()) as { error?: unknown }).error).toEqual(expect.any(String));
+      const body = (await throttled.json()) as { error?: unknown; retryAfterSeconds?: unknown };
+      expect(body.error).toMatch(/^Too many attempts\. You can try again in \d+ seconds\.$/);
+      expect(Number.isInteger(body.retryAfterSeconds)).toBe(true);
+      expect(body.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+      expect(body.retryAfterSeconds).toBeLessThanOrEqual(60);
+      waits.push(body.retryAfterSeconds as number);
     }
+    // one window, so the wait only ever counts down; equal to the second would ride a ceil boundary
+    const [first, second] = waits as [number, number];
+    expect(second).toBeLessThanOrEqual(first);
+    expect(first - second).toBeLessThanOrEqual(1);
   });
 });

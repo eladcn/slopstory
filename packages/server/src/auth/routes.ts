@@ -9,7 +9,8 @@ const COOKIE = 'slop_session';
 const MAX_AGE = 2_592_000; // 30 days
 const NAME_TAKEN = 'That name is taken';
 const UNKNOWN_ACCOUNT = 'We could not find that account';
-const TOO_MANY = 'Too many attempts, try again soon';
+const tooMany = (seconds: number): string =>
+  `Too many attempts. You can try again in ${seconds} seconds.`;
 const TOKEN_BYTES = 32;
 
 // Same work for a handle that does not exist as for one that does, so timing cannot enumerate names.
@@ -59,8 +60,12 @@ export function createAuthRouter(): express.Router {
       res.status(400).json({ error: refusal });
       return;
     }
-    if (!allow(req.ip ?? 'unknown')) {
-      res.status(429).json({ error: TOO_MANY });
+    const gate = allow(req.ip ?? 'unknown');
+    if (!gate.allowed) {
+      res.status(429).json({
+        error: tooMany(gate.retryAfterSeconds),
+        retryAfterSeconds: gate.retryAfterSeconds,
+      });
       return;
     }
     const st = statements();
@@ -83,8 +88,12 @@ export function createAuthRouter(): express.Router {
       res.status(400).json({ error: refusal });
       return;
     }
-    if (!allow(req.ip ?? 'unknown')) {
-      res.status(429).json({ error: TOO_MANY });
+    const gate = allow(req.ip ?? 'unknown');
+    if (!gate.allowed) {
+      res.status(429).json({
+        error: tooMany(gate.retryAfterSeconds),
+        retryAfterSeconds: gate.retryAfterSeconds,
+      });
       return;
     }
     const row = statements().accountByHandle.get(handle);
