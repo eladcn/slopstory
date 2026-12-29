@@ -56,6 +56,28 @@ const slopReady = (page: Page): Promise<unknown> =>
     '__slop ready',
   );
 
+/** Chrome logs every non-2xx as a console error, and the gate's one anonymous GET /auth/me answers 401
+ * on a cold visit by design — a fresh tab has no session to find. That line is the visit working, not a
+ * fault; every other console error and every page error still counts. */
+const DESIGNED_PROBE_401 = /Failed to load resource:.*\bauth\/me$/;
+
+/** The page opens on the account gate, so a smoke tab enters the way a visitor does: as a guest. */
+async function enterAsGuest(page: Page): Promise<void> {
+  await poll(
+    () =>
+      page.evaluate(() => {
+        const guest = [...document.querySelectorAll('button')].find(
+          (b) => b.textContent === 'Play as guest',
+        );
+        if (!guest) return false;
+        guest.click();
+        return true;
+      }),
+    (entered) => entered,
+    'the gate to offer Play as guest',
+  );
+}
+
 /** Hold inputs, one poll tick per sample, until the state satisfies `stop` — input is the only lever. */
 async function driveUntil(
   page: Page,
@@ -83,8 +105,9 @@ let prod: TestServer | undefined;
 const opened: { label: string; errors: string[] }[] = [];
 
 async function open(label: string, url: string): Promise<SmokePage> {
-  const smoke = await openPage(browser, label, url);
+  const smoke = await openPage(browser, label, url, DESIGNED_PROBE_401);
   opened.push({ label, errors: smoke.errors });
+  await enterAsGuest(smoke.page);
   return smoke;
 }
 
