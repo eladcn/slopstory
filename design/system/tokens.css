@@ -771,6 +771,11 @@ canvas,
   color: var(--state-danger);
 }
 
+/* ---- status line: the gate's footnote, its in-flight line and its server-side notices. It lived in
+ * the account mock's <style> block, which a client module cannot import, so it moves here the way
+ * .stats did. Byte-identical to the line that mock keeps as frozen reference. ---- */
+.status-line { font-size: var(--text-2xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--text-muted); margin-top: var(--space-4); }
+
 /* ---- tabs: the sign-in / create-account switch. A selected tab is lifted to the
  * raised surface, joined to the panel below it and lettered in gold: three changes, so
  * the state is readable without colour and without a border-colour memory. ---- */

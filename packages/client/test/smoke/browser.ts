@@ -46,8 +46,17 @@ export interface SmokePage {
   errors: string[];
 }
 
-/** An isolated tab (own browser context) that records its own page errors and console errors. */
-export async function openPage(browser: Browser, label: string, url: string): Promise<SmokePage> {
+/**
+ * An isolated tab (own browser context) that records its own page errors and console errors.
+ * `expected` names a console error the app raises on purpose (the caller says which); a line matching it
+ * is a fact of the visit rather than a fault, so it is not recorded. Everything else still is.
+ */
+export async function openPage(
+  browser: Browser,
+  label: string,
+  url: string,
+  expected?: RegExp,
+): Promise<SmokePage> {
   const ctx = await browser.createBrowserContext();
   const page = await ctx.newPage();
   const errors: string[] = [];
@@ -55,7 +64,9 @@ export async function openPage(browser: Browser, label: string, url: string): Pr
     errors.push(`${label}: pageerror: ${err instanceof Error ? err.message : String(err)}`);
   });
   page.on('console', (msg) => {
-    if (msg.type() === 'error') errors.push(`${label}: console: ${msg.text()}`);
+    if (msg.type() !== 'error') return;
+    if (expected?.test(`${msg.text()} ${msg.location().url ?? ''}`)) return;
+    errors.push(`${label}: console: ${msg.text()}`);
   });
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   return { page, errors };
