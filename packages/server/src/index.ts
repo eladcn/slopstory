@@ -6,6 +6,8 @@ import { WebSocketTransport } from '@colyseus/ws-transport';
 import express from 'express';
 import { PING_INTERVAL_MS, PING_MAX_RETRIES } from '@slopstory/shared';
 import { MapRoom } from './MapRoom';
+import { getStore } from './auth/store';
+import { createAuthRouter } from './auth/routes';
 
 // ponytail: tsx is the runtime in dev and prod, so the server needs no build step
 const PORT = Number(process.env.PORT ?? 2567);
@@ -32,6 +34,8 @@ const server = new Server({
   transport,
   greet: false,
   express: async (app) => {
+    getStore();
+    app.use('/auth', createAuthRouter());
     if (process.env.NODE_ENV === 'production') {
       app.use(express.static(clientDist));
       app.get('/', (_req, res) => res.sendFile(indexHtml));
