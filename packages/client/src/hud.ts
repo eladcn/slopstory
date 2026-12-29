@@ -160,17 +160,13 @@ interface WireRoom {
   state?: {
     players?: {
       has(id: string): boolean;
-<<<<<<< HEAD
       get(id: string): { name: string; handle: string } | undefined;
-      forEach(cb: (player: { name: string }, id: string) => void): void;
-=======
       forEach(
         cb: (
           player: { name: string; level: number; exp: number; hp: number; maxHp: number },
           id: string,
         ) => void,
       ): void;
->>>>>>> 9e70ff9 (feat: server-owned level, HP and EXP with a live status strip)
     };
   };
   onStateChange: { (cb: () => void): void; remove(cb: () => void): void };
@@ -438,12 +434,9 @@ export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
       self = { level: player.level, exp: player.exp, hp: player.hp, maxHp: player.maxHp };
     });
     hud.setRoster(roster);
-<<<<<<< HEAD
     // self's handle arrives with the first patch, so the pill is re-read on every state change
     handle = players.get(target.sessionId)?.handle ?? '';
-=======
     if (self !== undefined) hud.updateSelf(self); // the strip's only source is this snapshot
->>>>>>> 9e70ff9 (feat: server-owned level, HP and EXP with a live status strip)
     if (joining && players.has(target.sessionId)) {
       joining = false;
       connected = true;

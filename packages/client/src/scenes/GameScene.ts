@@ -94,7 +94,16 @@ export class GameScene extends Phaser.Scene {
       this.cameras.main.stopFollow();
     });
 
-    if (import.meta.env.DEV) installDevtools(room, prediction);
+    if (import.meta.env.DEV)
+      installDevtools(room, prediction, (id) => {
+        const sprite = this.sprites.get(id);
+        if (!sprite) return undefined;
+        return {
+          rotation: sprite.rotation,
+          texture: sprite.texture.key,
+          bottom: sprite.getBounds().bottom,
+        };
+      });
   }
 
   private async reconnect(): Promise<void> {
@@ -136,14 +145,19 @@ export class GameScene extends Phaser.Scene {
     const attack = this.keys.J!.isDown || this.keys.Z!.isDown;
     const moveX: MoveInput['moveX'] = right === left ? 0 : right ? 1 : -1;
     const held = prediction.externalInput(); // devtools-staged input, held like a pressed key
+    // the server owns death, but prediction runs the local body off the local keyboard: while the wire
+    // says dead the local steps must be idle too, or the corpse runs on one tab and lies flat on the other
+    const dead = room.state?.players?.get(room.sessionId)?.anim === 'dead';
+    const idle: MoveInput = { moveX: 0, jump: false, down: false, up: false, attack: false };
+    const frame = dead ? idle : (held ?? { moveX, jump, down, up, attack });
     // send the due steps first, then read render values — the SDK warns on the reverse order
     prediction.step(
       prediction.predict.tick(performance.now()),
-      held?.moveX ?? moveX,
-      held?.jump ?? jump,
-      held?.down ?? down,
-      held?.up ?? up,
-      held?.attack ?? attack,
+      frame.moveX,
+      frame.jump,
+      frame.down,
+      frame.up,
+      frame.attack,
     );
 
     // the frames before the first state message have no players map: input flows, sync waits
@@ -157,17 +171,28 @@ export class GameScene extends Phaser.Scene {
       const local = key === room.sessionId;
       const pos = prediction.renderPos(key) ?? player;
       // local anim/facing come off the predicted sim, so they never wait a round trip; facing is never interpolated
-      const anim = local && this.predicted ? prediction.localAnim() : player.anim;
+      const anim =
+        player.anim === 'dead'
+          ? 'dead'
+          : local && this.predicted
+            ? prediction.localAnim()
+            : player.anim;
       const facing = local && this.predicted ? prediction.localFacing() : player.facing;
-      const texture = `avatar-${anim}-${local ? 'local' : 'remote'}`;
+      // the flat pose is the idle art on its side: same texture, same 2 px ink outline, no new asset
+      const deadPose = anim === 'dead';
+      const texture = `avatar-${deadPose ? 'idle' : anim}-${local ? 'local' : 'remote'}`;
+      // rotating takes the box's height off the vertical, so the centre drops by half the difference:
+      // the lying body's underside stays on the same baseline the standing feet occupied
+      const centerY = deadPose ? pos.y + PLAYER_H - PLAYER_W / 2 : pos.y + PLAYER_H / 2;
       let sprite = this.sprites.get(key);
       if (!sprite) {
-        sprite = this.add.sprite(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2, texture);
+        sprite = this.add.sprite(pos.x + PLAYER_W / 2, centerY, texture);
         this.sprites.set(key, sprite);
         if (local) this.cameras.main.startFollow(sprite, true);
       }
-      sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2);
+      sprite.setPosition(pos.x + PLAYER_W / 2, centerY);
       sprite.setTexture(texture);
+      sprite.setRotation(deadPose ? Math.PI / 2 : 0);
       sprite.setFlipX(facing < 0);
       plates.push({ id: key, name: player.name, local, worldX: pos.x, worldY: pos.y });
       // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it

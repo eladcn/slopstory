@@ -3,9 +3,11 @@ import {
   ATTACK_COOLDOWN_MS,
   ATTACK_DAMAGE,
   ATTACK_REACH,
+  HURT_INVULN_MS,
   MONSTER_RESPAWN_MS,
   PLAYER_H,
   PLAYER_W,
+  TOUCH_DAMAGE,
 } from './constants';
 import { MAIN_WORLD, type World } from './world';
 import { stepPlayer, type PlayerSim } from './movement';
@@ -154,4 +156,37 @@ export function resolveHits(p: PlayerSim, monsters: Iterable<MonsterSim>): strin
     landed.push(m.id);
   }
   return landed;
+}
+
+/**
+ * The server's own player body: the shared sim plus the hit points and the hurt clock the room owns.
+ * `dead`, `lastHurtAt` and `deadAt` live here and nowhere else — the wire carries none of them.
+ */
+export interface TouchPlayerSim extends PlayerSim {
+  hp: number;
+  dead: boolean;
+  /** ms stamp of the last touch landed; `undefined` means never hurt, so the first touch always lands.
+   * A 0-valued stamp would read as "hurt at epoch" and silently swallow a hit on a room younger than the invuln window. */
+  lastHurtAt?: number;
+  /** ms stamp of the touch that killed; the room's tick compares it against the clock to respawn. */
+  deadAt?: number;
+}
+
+/**
+ * One touch pass: a live player overlapping a live mob loses one discrete hit of HP per
+ * `HURT_INVULN_MS`. Pure over its arguments like `stepPlayer`/`stepMonster` — it mutates only the
+ * sim it is handed and takes the clock as `now`, never reading a timer. Death is stamped in the
+ * same call that lands the killing hit, so the room's input gate sees it this very tick.
+ */
+export function applyTouch(p: TouchPlayerSim, m: MonsterSim, now: number): void {
+  if (p.dead || m.hp <= 0) return; // a body takes no more hits; a mob killed the same tick it touches deals nothing
+  const overlapping = Math.abs(p.x - m.x) < PLAYER_W && Math.abs(p.y - m.y) < PLAYER_H;
+  if (!overlapping) return;
+  if (p.lastHurtAt !== undefined && now - p.lastHurtAt < HURT_INVULN_MS) return;
+  p.lastHurtAt = now;
+  p.hp = Math.max(0, p.hp - TOUCH_DAMAGE);
+  if (p.hp === 0) {
+    p.dead = true;
+    p.deadAt = now;
+  }
 }

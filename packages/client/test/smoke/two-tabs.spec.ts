@@ -18,6 +18,7 @@ import {
   PLAYER_NAMES,
   PLAYER_W,
   REMOTE_LERP_MS,
+  RESPAWN_MS,
   RUN_SPEED,
   TICK_MS,
 } from '@slopstory/shared';
@@ -328,6 +329,83 @@ it('up on the ladder climbs at CLIMB_SPEED and stands the player on the high dec
   // indistinguishable from a fall — the pose must be visible in the other channel the game has: the wire
   expect(animsMidClimb.length).toBeGreaterThan(0);
   expect(animsMidClimb.every((a) => a === 'climb')).toBe(true);
+}, 120_000);
+
+it('the slime lays a player flat on the idle art and the respawn stands them whole at spawn', async () => {
+  const tab = await open('touch', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  const id = (await state(tab.page)).id;
+
+  // walk into the slime until the wire calls the death: hp steps to 0 and the anim reads dead
+  const touchBy = Date.now() + 60_000;
+  for (;;) {
+    if (Date.now() > touchBy) expect.unreachable('the slime never killed the player');
+    if ((await tab.page.evaluate(() => window.__slop!.self()))?.dead) break;
+    const [s, mobs] = await Promise.all([
+      state(tab.page),
+      tab.page.evaluate(() => window.__slop!.monsters()),
+    ]);
+    const dx = (mobs[0]?.x ?? 0) - s.serverX;
+    await hold(tab.page, [Math.abs(dx) < 16 ? 0 : dx > 0 ? 1 : -1, false, false, false]);
+    await wait(50);
+  }
+  // the key stays DOWN through the death: prediction drives the local body off the local keyboard, so a
+  // corpse that ignores the server but not the player would run away on its own tab and lie flat on the
+  // other. state().x is the DRAWN position (renderPos), the only place that bug is visible — state().anim
+  // is prediction-derived and can never read dead, and the pose's texture cannot see a running body.
+  await wait(200); // let NO_INPUT settle the body before sampling
+  const held = await hold(tab.page, [1, true, false, false]);
+  const deadSamples: string[] = [];
+  const holdUntil = Date.now() + Math.max(600, RESPAWN_MS - 900);
+  while (Date.now() < holdUntil) {
+    if ((await tab.page.evaluate(() => window.__slop!.self()))?.dead) {
+      const s = await state(tab.page);
+      deadSamples.push(`${s.x.toFixed(2)},${s.y.toFixed(2)}`);
+    }
+    await wait(25);
+  }
+  expect(deadSamples.length).toBeGreaterThan(5);
+  // a tolerance, not exact equality: local smoothing settles toward the server value over LOCAL_SMOOTH_MS
+  // (~0.2 px across this window). With the gate above removed the same samples spread 41 px while dead.
+  const xs = deadSamples.map((s) => Number(s.split(',')[0]));
+  expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(5);
+  void held;
+  await release(tab.page); // before the respawn lands, or the still-held jump makes them hop off spawn
+
+  // the flat pose is the idle art on its side: the same texture key a standing idle wears, no new asset
+  const flat = await poll(
+    () => tab.page.evaluate((pid: string) => window.__slop!.pose(pid), id),
+    (p) => p !== undefined && Math.abs(p.rotation) > 1,
+    'the body lies flat',
+  );
+  expect(flat!.texture).toBe('avatar-idle-local');
+  // the same seat: rotating the box takes its height out of the vertical, so without the centre
+  // compensation the lying body floats 12 px above the grass the standing feet occupied
+  const corpse = await state(tab.page);
+  expect(Math.abs(flat!.bottom - (corpse.y + PLAYER_H))).toBeLessThan(2);
+
+  // automatic respawn on the PRD's clock: whole, back at the spawn seat, standing and idle again
+  const back = await poll(
+    () => tab.page.evaluate(() => window.__slop!.self()),
+    (s) => s !== undefined && !s.dead && s.hp === s.maxHp,
+    'respawned whole',
+    RESPAWN_MS + 5_000,
+  );
+  expect(back!.dead).toBe(false);
+  const atSpawn = await state(tab.page);
+  expect(Math.abs(atSpawn.serverX - MAIN_WORLD.spawn.x)).toBeLessThan(PLAYER_W);
+  expect(atSpawn.y).toBe(GROUND_Y);
+  expect(atSpawn.anim).toBe('idle');
+
+  // and the keys answer again
+  await driveUntil(
+    tab.page,
+    'controllable after the respawn',
+    (s) => s.serverX - atSpawn.serverX > 40,
+    () => [1, false, false, false],
+    5_000,
+  );
+  await release(tab.page);
 }, 120_000);
 
 it('the production build exposes no window.__slop while the dev serve does', async () => {
