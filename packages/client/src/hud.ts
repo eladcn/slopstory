@@ -336,6 +336,8 @@ export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
   let joining = true;
   let connected = false;
   let handle = '';
+  // undefined = the pill is not showing the connected label, so the next one is written whatever it says
+  let pillHandle: string | undefined;
 
   const onStateChange = (): void => {
     const players = target.state?.players;
@@ -351,18 +353,25 @@ export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
       joining = false;
       connected = true;
     }
-    if (connected) hud.setConnection('connected', handle);
+    // patches land ~19 Hz: the pill is rewritten only when the name on it actually changed
+    if (connected && handle !== pillHandle) {
+      pillHandle = handle;
+      hud.setConnection('connected', handle);
+    }
   };
   const onDrop = (): void => {
     connected = false;
+    pillHandle = undefined;
     hud.setConnection('reconnecting');
   };
   const onReconnect = (): void => {
     connected = true;
+    pillHandle = handle;
     hud.setConnection('connected', handle);
   };
   const onLeave = (): void => {
     connected = false;
+    pillHandle = undefined;
     hud.setConnection('disconnected');
   };
 
