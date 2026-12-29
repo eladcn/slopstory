@@ -11,12 +11,26 @@ export interface AccountRow {
   pass_hash: string;
 }
 
+export interface CharacterRow {
+  name: string;
+  look: string;
+}
+
+/** The account behind a session cookie — the id is what the character routes resolve against. */
+export interface SessionAccountRow {
+  id: number;
+  handle: string;
+}
+
 interface Prepared {
   insertAccount: Statement<[string, string, number]>;
   accountByHandle: Statement<[string], AccountRow>;
   insertSession: Statement<[string, number, number]>;
-  handleByToken: Statement<[string], { handle: string }>;
+  handleByToken: Statement<[string], SessionAccountRow>;
   deleteSession: Statement<[string]>;
+  insertCharacter: Statement<[number, string, string, number]>;
+  characterByAccount: Statement<[number], CharacterRow>;
+  deleteCharacterByAccount: Statement<[number]>;
 }
 
 // ponytail: one in-process singleton connection — correct for the single container the brief ships,
@@ -42,10 +56,17 @@ export function getStore(): Db {
     insertSession: db.prepare(
       'INSERT INTO sessions(token_hash, account_id, created_at) VALUES(?, ?, ?)',
     ),
-    handleByToken: db.prepare<[string], { handle: string }>(
-      'SELECT a.handle AS handle FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?',
+    handleByToken: db.prepare<[string], SessionAccountRow>(
+      'SELECT a.id AS id, a.handle AS handle FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?',
     ),
     deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
+    insertCharacter: db.prepare(
+      'INSERT INTO characters(account_id, name, look, created_at) VALUES(?, ?, ?, ?)',
+    ),
+    characterByAccount: db.prepare<[number], CharacterRow>(
+      'SELECT name, look FROM characters WHERE account_id = ?',
+    ),
+    deleteCharacterByAccount: db.prepare('DELETE FROM characters WHERE account_id = ?'),
   };
   return db;
 }
@@ -67,6 +88,12 @@ export function migrate(db: Db): void {
     CREATE TABLE IF NOT EXISTS sessions(
       token_hash TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS characters(
+      account_id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      look TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
   `);
