@@ -345,6 +345,10 @@ it('the slime lays a player flat on the idle art and the respawn stands them who
     'the body lies flat',
   );
   expect(flat!.texture).toBe('avatar-idle-local');
+  // the same seat: rotating the box takes its height out of the vertical, so without the centre
+  // compensation the lying body floats 12 px above the grass the standing feet occupied
+  const corpse = await state(tab.page);
+  expect(Math.abs(flat!.bottom - (corpse.y + PLAYER_H))).toBeLessThan(2);
 
   // automatic respawn on the PRD's clock: whole, back at the spawn seat, standing and idle again
   const back = await poll(

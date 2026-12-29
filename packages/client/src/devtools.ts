@@ -29,6 +29,8 @@ interface SelfNumbers {
 interface DevtoolPose {
   rotation: number;
   texture: string;
+  /** world y of the sprite's lowest drawn pixel — how a test checks the lying body still sits on the ground */
+  bottom: number;
 }
 
 declare global {

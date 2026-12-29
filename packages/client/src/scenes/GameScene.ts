@@ -97,7 +97,12 @@ export class GameScene extends Phaser.Scene {
     if (import.meta.env.DEV)
       installDevtools(room, prediction, (id) => {
         const sprite = this.sprites.get(id);
-        return sprite ? { rotation: sprite.rotation, texture: sprite.texture.key } : undefined;
+        if (!sprite) return undefined;
+        return {
+          rotation: sprite.rotation,
+          texture: sprite.texture.key,
+          bottom: sprite.getBounds().bottom,
+        };
       });
   }
 
@@ -171,16 +176,20 @@ export class GameScene extends Phaser.Scene {
             : player.anim;
       const facing = local && this.predicted ? prediction.localFacing() : player.facing;
       // the flat pose is the idle art on its side: same texture, same 2 px ink outline, no new asset
-      const texture = `avatar-${anim === 'dead' ? 'idle' : anim}-${local ? 'local' : 'remote'}`;
+      const deadPose = anim === 'dead';
+      const texture = `avatar-${deadPose ? 'idle' : anim}-${local ? 'local' : 'remote'}`;
+      // rotating takes the box's height off the vertical, so the centre drops by half the difference:
+      // the lying body's underside stays on the same baseline the standing feet occupied
+      const centerY = deadPose ? pos.y + PLAYER_H - PLAYER_W / 2 : pos.y + PLAYER_H / 2;
       let sprite = this.sprites.get(key);
       if (!sprite) {
-        sprite = this.add.sprite(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2, texture);
+        sprite = this.add.sprite(pos.x + PLAYER_W / 2, centerY, texture);
         this.sprites.set(key, sprite);
         if (local) this.cameras.main.startFollow(sprite, true);
       }
-      sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H / 2);
+      sprite.setPosition(pos.x + PLAYER_W / 2, centerY);
       sprite.setTexture(texture);
-      sprite.setRotation(anim === 'dead' ? Math.PI / 2 : 0);
+      sprite.setRotation(deadPose ? Math.PI / 2 : 0);
       sprite.setFlipX(facing < 0);
       plates.push({ id: key, name: player.name, local, worldX: pos.x, worldY: pos.y });
       // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it
