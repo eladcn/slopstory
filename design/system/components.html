@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>SlopStory system — components</title>
 <link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="../world/sprites.css">
 <style>
   /* Mock page furniture only (headings, grids). Not part of the system. */
   body { padding: var(--space-8); }
@@ -166,6 +167,82 @@
   <div class="cell"><div class="announce" style="min-width:220px"><div class="announce__title">Level 4</div><div class="announce__body">Max HP 60 → 72 · HP refilled</div></div><div class="label">announce · transient centred banner</div></div>
 </div>
 <p class="note">The mob's 16 x 16 source grid, its palette reasoning and its bar anatomy are specified in <code>design/combat/mob-anatomy.html</code>. <span class="label">.float</span> and <span class="label">.announce</span> are the two world-space feedback components: floats are decoration for sighted players and always <code>aria-hidden</code> (the HUD's live region speaks the same fact), and an announce banner never takes focus and never holds a control, because the player is mid-fight. Both animate in <code>steps()</code> only and flatten under <code>prefers-reduced-motion</code>.</p>
+
+<h2>13. Form controls and the dialog (first used by <code>design/account/</code>, PRD #48)</h2>
+<div class="row" style="align-items:flex-start">
+  <div class="cell" style="width:280px">
+    <div class="dialog" style="position:static;transform:none;width:100%">
+      <div class="dialog__title">Dialog title</div>
+      <div class="dialog__sub">A sub-line in muted caps</div>
+      <div class="tabs" role="tablist" style="margin-top:var(--space-4)">
+        <button class="tab" role="tab" aria-selected="true" type="button">Sign in</button>
+        <button class="tab" role="tab" aria-selected="false" type="button">Create account</button>
+      </div>
+      <div class="field">
+        <label class="field__label" for="c-f1">Field label</label>
+        <input class="input" id="c-f1" value="typed value">
+        <span class="field__hint">A hint in muted caps</span>
+      </div>
+      <div class="field">
+        <label class="field__label" for="c-f2">Invalid field</label>
+        <input class="input" id="c-f2" value="pip" aria-invalid="true" aria-describedby="c-f2-e">
+        <span class="field__error" id="c-f2-e" role="alert">That name is taken</span>
+      </div>
+      <div class="field">
+        <label class="field__label" for="c-f3">Disabled</label>
+        <input class="input" id="c-f3" value="locked" disabled>
+        <button class="button button--ghost field__toggle" type="button" disabled>Show</button>
+      </div>
+      <div class="dialog__foot" style="margin-top:var(--space-4)">
+        <button class="link" type="button">A text link</button>
+        <button class="button button--primary" type="button">Primary</button>
+      </div>
+    </div>
+    <div class="label">dialog · tabs · field (rest, invalid, disabled) · ghost toggle · link</div>
+  </div>
+  <div class="cell" style="width:340px">
+    <div class="dialog" style="position:static;transform:none;width:100%">
+      <span class="field__label" style="display:block;margin-bottom:var(--space-2)">Look picker (radiogroup)</span>
+      <div class="looks" role="radiogroup" aria-label="Starting look">
+        <label class="look look--checked"><input type="radio" name="cdemo" checked>
+          <span class="sprite" style="position:static;width:var(--sprite-w);height:var(--sprite-h);background:
+            linear-gradient(var(--hero-tunic),var(--hero-tunic)) 4px 12px / 24px 20px no-repeat,
+            linear-gradient(var(--hero-skin),var(--hero-skin)) 8px 4px / 16px 10px no-repeat,
+            linear-gradient(var(--hero-trousers),var(--hero-trousers)) 6px 32px / 20px 16px no-repeat,
+            var(--border-ink)"></span>
+          <span class="look__name">Hollow</span><span class="look__state">Chosen</span></label>
+        <label class="look"><input type="radio" name="cdemo">
+          <span class="sprite" style="position:static;width:var(--sprite-w);height:var(--sprite-h);background:
+            linear-gradient(var(--hero-look-2-tunic),var(--hero-look-2-tunic)) 4px 12px / 24px 20px no-repeat,
+            linear-gradient(var(--hero-skin),var(--hero-skin)) 8px 4px / 16px 10px no-repeat,
+            linear-gradient(var(--hero-trousers),var(--hero-trousers)) 6px 32px / 20px 16px no-repeat,
+            var(--border-ink)"></span>
+          <span class="look__name">Vesper</span><span class="look__state">Chosen</span></label>
+        <label class="look" style="outline:var(--border-1) solid var(--state-focus);outline-offset:2px;box-shadow:0 0 0 4px var(--border-ink),var(--bevel)"><input type="radio" name="cdemo">
+          <span class="sprite" style="position:static;width:var(--sprite-w);height:var(--sprite-h);background:
+            linear-gradient(var(--hero-look-3-tunic),var(--hero-look-3-tunic)) 4px 12px / 24px 20px no-repeat,
+            linear-gradient(var(--hero-skin),var(--hero-skin)) 8px 4px / 16px 10px no-repeat,
+            linear-gradient(var(--hero-trousers),var(--hero-trousers)) 6px 32px / 20px 16px no-repeat,
+            var(--border-ink)"></span>
+          <span class="look__name">Ember</span><span class="look__state">Chosen</span></label>
+      </div>
+      <div class="divider">or</div>
+      <div class="brand"><div class="brand__name">SlopStory</div><div class="brand__tag">tagline in muted caps</div></div>
+    </div>
+    <div class="label">look cards (chosen, rest, keyboard focus) · divider · brand lockup</div>
+  </div>
+</div>
+<p class="note">The product had no inputs before the account gate, so these are the system's own: ink borders, a hard offset for depth, uppercase letterspaced labels, one step of bevel. Measured on the panel they are drawn on — input text 17.3:1, placeholder 6.3:1, hint 5.2:1, error 5.4:1, unselected tab 9.9:1, selected tab 9.0:1. An input's edge is <code>--world-stone</code> at 3.6:1, not the ink border: the sunken fill is only 1.2:1 on the panel and would read as a hole in the chrome. A field's invalid state is the danger border <em>and</em> a message the input points at with <code>aria-describedby</code>, never the colour alone (WCAG 1.4.1). The look picker's cards carry the focus ring the hidden radio cannot draw — four options with no visible keyboard position is not a control.</p>
+
+
+<h2>14. The four starting looks</h2>
+<div class="row">
+  <div class="cell"><div class="sprite sprite-hero--idle_0" style="position:static"></div><div class="label" style="width:160px">1 · Hollow · ink 4.2:1</div></div>
+  <div class="cell"><div class="sprite sprite-hero--idle_0 sprite--look-2" style="position:static"></div><div class="label" style="width:160px">2 · Vesper · ink 4.0:1</div></div>
+  <div class="cell"><div class="sprite sprite-hero--idle_0 sprite--look-3" style="position:static"></div><div class="label" style="width:160px">3 · Ember · ink 4.5:1</div></div>
+  <div class="cell"><div class="sprite sprite-hero--idle_0 sprite--look-4" style="position:static"></div><div class="label" style="width:160px">4 · Ash · ink 13.5:1</div></div>
+</div>
+<p class="note">A look swaps the tunic pair only — skin, hair, trousers, boots and the bitmap's ink ring are fixed, so the silhouette and every measured contrast in <code>design/world/</code> survive every look. None of the four is teal (a mob), gold (chrome) or green (the ground), so a body never reads as a creature or as UI. The four tunic pairs are <code>--hero-look-1..4-tunic</code> / <code>-dark</code> (look 1 is the existing hero tunic re-expressed, so the picker and the atlas read one source). The atlas generator emits one tunic-pair swap per look into the same sheet: no new frames.</p>
 
 </body>
 </html>
