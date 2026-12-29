@@ -41,6 +41,10 @@ type Held = [moveX: number, jump: boolean, down: boolean, up: boolean];
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 // drawn y carries local-smoothing noise (~1e-9 px), so stand-y checks get a sub-pixel tolerance
 const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.5;
+// ~2 poll steps of climb travel (a poll samples ~11 px at CLIMB_SPEED): wider than the reported-y
+// smoothing lag, so the landing frame — onGround already true, y still settling onto the deck, which
+// correctly reads idle — can never be sampled as if it were mid-climb
+const MID_CLIMB_MARGIN = 24;
 const state = (page: Page): Promise<SlopState> => page.evaluate(() => window.__slop!.state());
 const hold = (page: Page, [mx, j, d, u]: Held): Promise<unknown> =>
   page.evaluate((m, jump, down, up) => window.__slop!.input(m, jump, down, up), mx, j, d, u);
@@ -272,8 +276,11 @@ it('up on the ladder climbs at CLIMB_SPEED and stands the player on the high dec
     // run input still in flight can drift the avatar off the ladder; re-center while still holding up,
     // because the server ignores moveX once the player is on a ladder
     (s) => {
-      // the pose is server-authored on Player.anim, so a mid-climb sample is the wire proving the pose
-      if (!near(s.y, GROUND_Y) && !near(s.y, DECK_Y)) animsMidClimb.push(s.anim);
+      // the pose is server-authored on Player.anim, so a sample inside the climb proves the pose;
+      // one climb step is ~2 px, so the margin keeps the landing frame (onGround already true, y
+      // still a hair off the deck, which correctly reads idle) out of the window
+      if (s.y > DECK_Y + MID_CLIMB_MARGIN && s.y < GROUND_Y - MID_CLIMB_MARGIN)
+        animsMidClimb.push(s.anim);
       const dx = ladderCenter - (s.serverX + PLAYER_W / 2);
       const moveX = near(s.y, GROUND_Y) && Math.abs(dx) > 12 ? Math.sign(dx) : 0;
       return [moveX, false, false, true];
