@@ -136,7 +136,7 @@ ember body is two identities on one person.
 | --- | --- | --- |
 | Gate | `Tab` | tabs → handle → password → Show → CTA → guest. The Show button sits in the DOM **after** the input it acts on and is placed back onto the label line by CSS, so typing a password and revealing it is one `Tab`, not a round trip. |
 | Gate | `Enter` in any field | submits the visible tab |
-| Gate | `←`/`→` on a tab | moves between the two tabs (roving `tabindex`, `role="tablist"`) |
+| Gate | `←`/`→` on a tab | moves between the two tabs and takes focus with the selection. The pair is **one** stop: the selected tab carries `tabindex="0"`, the unselected one `tabindex="-1"`, in every gate state (`role="tablist"`). The client moves both the selection and the `tabindex` on the arrow keys. |
 | Gate | `Esc` | **nothing.** There is no way out of the gate except through one of its three doors — closing the dialog would leave the player in a world they cannot join. |
 | Creation | `Tab` | name → four look radios → back link → CTA |
 | Creation | `↑↓←→` on a look | moves the selection (native radio group), focus ring drawn by the card |
@@ -171,6 +171,10 @@ while a request is running.
   cyan `--state-focus` outside a 4px ink ring, the same double ring as everywhere else, so it
   holds on both `--surface-sunken` and `--surface-raised`. Four options with no visible keyboard
   position is not a control.
+- **The tab pair is one stop, not two.** Both tabs are native buttons, so without a roving
+  `tabindex` each would take its own `Tab`; the selected tab carries `tabindex="0"` and the
+  unselected one `tabindex="-1"` in all eight gate states, and `←`/`→` move the selection and
+  the `0` together (APG tabs pattern). The focus counts below are measured with that in place.
 - **Every state keeps at least one focus stop.** The two in-flight states use
   `aria-disabled="true"` + `aria-busy="true"` rather than `disabled`, so the dialog still has
   somewhere for focus to sit; `disabled` is reserved for the validation case (`Type a name to
@@ -194,6 +198,14 @@ hero/mob palettes, the parallax bands) is untouched.
 
 - **Tokens:** `--hero-look-1..4-tunic` / `-dark` (four tunic pairs; look 1 is the existing
   hero tunic re-expressed so the picker and the atlas read one source).
+- **`.roster`, `.roster__row`, `.roster__row--you`, `.roster__swatch` moved into the system**
+  rather than being copied into this mock's `<style>` block. They had lived only in the
+  per-mock blocks of `design/hud/`, `design/combat/` and `design/world/identity.html`, so a
+  fourth screen using them rendered bare inherited text with no swatch boxes at all — four
+  screens now name them and one stylesheet owns them, which is what the brief's "every value a
+  screen uses is named in the system" means. The rules are byte-identical to the copies the
+  earlier mocks carry (those are frozen reference and keep their own); identity.html's local
+  `max-height`/`overflow` on `.roster` stays mock-local.
 - **Classes:** `.scrim`, `.dialog`, `.dialog__title/__sub/__body/__foot`, `.field`,
   `.field__label`, `.input`, `.field__hint`, `.field__error`, `.field__toggle`, `.tabs`,
   `.tab`, `.looks`, `.look`, `.look__name`, `.look__state`, `.button--ghost`,

@@ -689,6 +689,16 @@ canvas,
  * name carries no suffix. Identity colour (you / a stranger) is a separate axis. */
 .nametag__kind { color: var(--text-muted); }
 
+/* ---- roster: the "who is in this map" list inside its own .panel. Four screens draw it
+ * (step-1 HUD, combat, the crowd, the account gate), so the rules are the system's, not
+ * copied per mock. The swatch is the person's own identity colour -- a look tunic for a
+ * character, --avatar-remote for a stranger -- and --nameplate-local gold marks the row
+ * that is yours; a guest adds the WORD "Guest" via .nametag__kind, never a hue. ---- */
+.roster { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-1); }
+.roster__row { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+.roster__swatch { width: var(--space-3); height: var(--space-3); border: var(--border-1) solid var(--border-ink); }
+.roster__row--you { color: var(--nameplate-local); }
+
 /* ==== form controls (added with design/account/, PRD #48) ====
  * The product had no inputs before the account gate, so these are the system's own
  * answers to the same questions the chrome already answers: ink borders, a hard offset
