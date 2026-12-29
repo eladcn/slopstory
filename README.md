@@ -27,4 +27,6 @@ Every command a contributor needs is in `AGENTS.md`.
 - `↓` / `S` — down: drop through a one-way platform (with jump) and climb down ladders
 - `↑` / `W` also climbs a ladder while overlapping one — jump and up share the vertical key; `Space` alone releases a climb into a jump
 
-Everything you see is generated in code at runtime; the repo ships no art or audio assets.
+Everything you see is generated in code — today at boot from `design/system/tokens.css`, later by
+`npm run assets` into committed files. The repo ships no third-party art or audio; `CREDITS.md` names
+the source, author and licence of everything that ever does.
