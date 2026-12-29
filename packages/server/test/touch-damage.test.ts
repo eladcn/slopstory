@@ -228,6 +228,10 @@ describe('touch damage on the wire', () => {
       expect(net(victim, victim.sessionId)?.hp, 'player never died').toBe(0);
       const tDeath = Date.now();
 
+      // the clock is the one knob: halfway through RESPAWN_MS the body must still be lying there
+      await wait(Math.max(0, RESPAWN_MS / 2 - 300));
+      expect(net(victim, victim.sessionId)?.hp, 'stood up long before RESPAWN_MS').toBe(0);
+
       const liveBy = tDeath + RESPAWN_MS + 1000;
       let p: NetPlayer | undefined;
       while (Date.now() < liveBy) {
