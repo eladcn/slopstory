@@ -929,4 +929,17 @@ canvas,
 .divider::before,
 .divider::after { content: ""; height: 2px; background: var(--surface-raised); flex: 1 1 auto; }
 
+/* ---- stats: the label/value grid that prints a saved character's numbers on Continue
+ * (design/account/, PRD #48). A two-column GRID, not a min-width label column: an inline
+ * min-width on a <span> is ignored, so a flush label and its value printed as one word
+ * ("LEVEL4", "MAPFernhollow Glade") until the grid replaced it. Owned by this sheet rather
+ * than by the mock's <style> block because a consumer outside design/ needs it -- the client
+ * gate renders these rows in PRD #48 step 3 (#72) and cannot import a per-mock style block.
+ * Same fix that moved .roster* here; design/account/account.html keeps its byte-identical
+ * copy as frozen reference. Values are the server's strings, printed never computed; the
+ * label column is --tile * 3 so the widest label ("Channel") sits in it at --text-xs without
+ * pushing its value. ---- */
+.stats { display: grid; grid-template-columns: calc(var(--tile) * 3) 1fr; gap: var(--space-2) var(--space-2); align-items: baseline; }
+.stats > .label { min-width: 0; }
+
 /* (four starting looks: their tokens live in :root with the rest of the hero palette) */
