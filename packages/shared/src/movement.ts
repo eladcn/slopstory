@@ -16,6 +16,8 @@ export interface PlayerSim {
   /** Countdown (ms) during which one-way platforms do not catch the player — drop-through. */
   dropThroughLeftMs: number;
   climbing: boolean;
+  /** px/s override; players leave it unset (RUN_SPEED), a mob sets it once at spawn. */
+  speed?: number;
 }
 
 function standingOnOneWay(p: PlayerSim, world: World): boolean {
@@ -38,7 +40,8 @@ function landsOn(p: PlayerSim, pl: Platform): boolean {
 export function stepPlayer(p: PlayerSim, input: MoveInput, world: World, dt: number): void {
   if (p.dropThroughLeftMs > 0) p.dropThroughLeftMs = Math.max(0, p.dropThroughLeftMs - dt * 1000);
 
-  p.vx = input.moveX * RUN_SPEED;
+  // ponytail: per-entity speed lives on the sim until mob kinds differ enough to want their own step
+  p.vx = input.moveX * (p.speed ?? RUN_SPEED);
   if (input.moveX !== 0) p.facing = input.moveX > 0 ? 1 : -1;
 
   const ladder = overlappingLadder(p, world);

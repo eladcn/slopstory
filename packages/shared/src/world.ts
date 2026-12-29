@@ -15,10 +15,16 @@ export interface Ladder {
   h: number;
 }
 
+/** Where a mob lives: its patrol, speed and stats all come from the authored kind. */
+export interface SpawnMonster {
+  kind: string;
+}
+
 export interface World {
   name: string;
   platforms: Platform[];
   ladders: Ladder[];
+  monsters: SpawnMonster[];
   spawn: { x: number; y: number };
   width: number;
   height: number;
@@ -45,6 +51,9 @@ export const MAIN_WORLD: World = {
   ],
   // top == the high deck's top y, bottom == the ground surface: climbing out stands you on the deck
   ladders: [{ x: 2784, y: 448, w: 32, h: 192 }],
+  // one ambient mob on the ground run by spawn; its patrol (900..1500) is walked under the slab at
+  // x 1216, whose top y 544 sits above the mob's feet at 640
+  monsters: [{ kind: 'slime' }],
   // design/hud/hud.html draws the player standing here (empty state: avatar left 1008, nameplate 1020) —
   // clear of the controls panel (x 16–248), the centred callout (x ~340–940) and the You chip (x >1176).
   // ponytail: 40px join stagger (MapRoom.onJoin) reaches the You chip by the 6th player; raise the

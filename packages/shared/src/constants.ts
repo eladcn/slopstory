@@ -6,6 +6,7 @@ export const GROUND_CAP_H = 12; // .ground in design/system/tokens.css: ink lip 
 export const PLAYER_W = 24;
 export const PLAYER_H = 48;
 export const RUN_SPEED = 260; // px/s
+export const PATROL_SPEED = 60; // px/s — a mob ambles, so it reads as scenery next to a 260 px/s run
 export const CLIMB_SPEED = 160; // px/s along a ladder; a game rule, not one of #6's four tuning knobs
 export const JUMP_VELOCITY = 640; // px/s, positive = up
 export const GRAVITY = 1800; // px/s^2, screen coords (+y is down)

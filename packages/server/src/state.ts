@@ -26,9 +26,20 @@ export const Player = schema(
 );
 export type Player = SchemaType<typeof Player>;
 
+/**
+ * A mob's wire shape: what a client draws. `kind`, `dir` and the patrol stay server-side — the client
+ * reads authored kind data from MONSTER_KINDS, so repeating it per mob per tick would be dead weight.
+ */
+export const Monster = schema(
+  { x: t.number(), y: t.number(), facing: t.number(), anim: t.string(), hp: t.number() },
+  'Monster',
+);
+export type Monster = SchemaType<typeof Monster>;
+
 export const MapState = schema(
   {
     players: t.map(Player),
+    monsters: t.map(Monster),
   },
   'MapState',
 );

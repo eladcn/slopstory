@@ -1,5 +1,16 @@
 import { Client, type Room } from '@colyseus/sdk';
-import { CLIMB_SPEED, MAIN_WORLD, PLAYER_H, PLAYER_W, type MoveInput } from '@slopstory/shared';
+import {
+  CLIMB_SPEED,
+  MAIN_WORLD,
+  MONSTER_KINDS,
+  PATROL_SPEED,
+  PLAYER_H,
+  PLAYER_W,
+  REMOTE_LERP_MS,
+  TICK_MS,
+  kindOfMonsterId,
+  type MoveInput,
+} from '@slopstory/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
 import { createPrediction, type Prediction } from '../src/prediction';
@@ -51,6 +62,17 @@ async function joinPair(): Promise<{ a: Room; b: Room }> {
 }
 
 const raw = (room: Room, id: string): NetPlayer | undefined => room.state?.players?.get(id);
+
+interface NetMonster {
+  x: number;
+  y: number;
+  facing: number;
+  anim: string;
+  hp: number;
+}
+
+const MOB_ID = `${MAIN_WORLD.monsters[0]!.kind}-0`; // MapRoom seeds ids as `${kind}-${index}`
+const rawMob = (room: Room, id: string): NetMonster | undefined => room.state?.monsters?.get(id);
 
 /** Hold an input, driving one prediction loop per ~16 ms frame — the same loop GameScene runs. */
 async function hold(
@@ -272,6 +294,70 @@ describe('client prediction', () => {
   }, 120_000);
 });
 
+describe('server-owned mob patrol', () => {
+  it('lists the live mob with its id, kind, position and hp, read from room state', async () => {
+    const { b } = await joinPair();
+    const pb = createPrediction(b);
+    await attach(pb);
+
+    const listed: { id: string; kind: string; x: number; y: number; hp: number }[] = [];
+    pb.monsters()?.forEach((mob: NetMonster, id: string) => {
+      listed.push({ id, kind: kindOfMonsterId(id), x: mob.x, y: mob.y, hp: mob.hp });
+    });
+
+    expect(listed).toHaveLength(MAIN_WORLD.monsters.length);
+    const slime = listed.find((m) => m.id === MOB_ID)!;
+    expect(slime, `no mob with the seeded id ${MOB_ID}`).toBeDefined();
+    const kind = MONSTER_KINDS[slime!.kind]!;
+    expect(kind).toBeDefined();
+    expect(slime!.hp).toBe(kind.hp); // hp crosses the wire; maxHp, kind and patrol do not
+    expect(slime!.x).toBeGreaterThanOrEqual(kind.patrol.x0);
+    expect(slime!.x).toBeLessThanOrEqual(kind.patrol.x1);
+    expect(slime!.y).toBe(STAND_Y); // the flat ground run it was authored on
+    console.log(`[mob] ${MOB_ID} from room state: ${JSON.stringify(slime)}`);
+  }, 60_000);
+
+  it('lerps the patrolling mob in a second tab, drawn finer than the 30 Hz server sends it', async () => {
+    const { a, b } = await joinPair();
+    const pa = createPrediction(a);
+    const pb = createPrediction(b);
+    await attach(pa);
+    await attach(pb);
+
+    // nobody drives the mob: it walks on the server with no input from either tab
+    await Promise.all([hold(pa, 400, NEUTRAL), hold(pb, 400, NEUTRAL)]);
+
+    const drawn: number[] = [];
+    const authoritative: number[] = [];
+    const frames = await hold(pb, 1500, NEUTRAL, () => {
+      const value = pb.renderMonsterPos(MOB_ID);
+      const truth = rawMob(b, MOB_ID);
+      if (value && truth) {
+        drawn.push(value.x);
+        authoritative.push(truth.x);
+      }
+    });
+
+    expect(frames).toBeGreaterThanOrEqual(60);
+    expect(drawn.length).toBeGreaterThan(frames * 0.9);
+    // the drawn value trails by the lerp window; the server's own value is at most one publish interval
+    // (one tick) stale and one poll step sits between samples — all measured quantities, no fudge factor
+    const bound = (PATROL_SPEED * (REMOTE_LERP_MS + TICK_MS + FRAME_MS)) / 1000;
+    let worst = 0;
+    for (let i = 0; i < drawn.length; i++)
+      worst = Math.max(worst, Math.abs(drawn[i]! - authoritative[i]!));
+    console.log(
+      `[mob] ${MOB_ID}: ${frames} frames, drawn ${distinct(drawn)} distinct, server ` +
+        `${distinct(authoritative)} distinct, drawn x ${drawn[0]!.toFixed(2)} → ` +
+        `${drawn[drawn.length - 1]!.toFixed(2)}, worst |drawn - server| ${worst.toFixed(2)} px ` +
+        `(bound ${bound.toFixed(2)} px = ${PATROL_SPEED} px/s over ${REMOTE_LERP_MS}+${TICK_MS}+${FRAME_MS} ms)`,
+    );
+    expect(worst).toBeLessThanOrEqual(bound);
+    expect(distinct(drawn)).toBeGreaterThanOrEqual(frames * 0.8); // a value per frame, not per tick
+    expect(distinct(authoritative)).toBeLessThanOrEqual(distinct(drawn) * 0.6);
+  }, 120_000);
+});
+
 describe('pre-state frames', () => {
   it('offers no players and no render position before the first state message', () => {
     // the frames between joinOrCreate() resolving and the first state message: the SDK's
@@ -288,6 +374,8 @@ describe('pre-state frames', () => {
       const prediction = createPrediction(stub(state));
       expect(prediction.players()).toBeUndefined();
       expect(prediction.renderPos('someone')).toBeUndefined();
+      expect(prediction.monsters()).toBeUndefined();
+      expect(prediction.renderMonsterPos('slime-0')).toBeUndefined();
     }
   });
 });

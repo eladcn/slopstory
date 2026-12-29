@@ -28,6 +28,12 @@ interface PlayerState {
   onGround: boolean;
 }
 
+/** The two fields the interpolation reads off any entity. */
+interface Position {
+  x: number;
+  y: number;
+}
+
 const IDLE_SIM: PlayerSim = {
   x: 0,
   y: 0,
@@ -43,6 +49,9 @@ const IDLE_SIM: PlayerSim = {
 /** The decoded players map, taken off the SDK's own room state type. */
 type PlayersMap = NonNullable<Room['state']>['players'];
 
+/** The decoded monsters map, same source — no hand-written wire shape. */
+type MonstersMap = NonNullable<Room['state']>['monsters'];
+
 export interface Prediction {
   predict: Predict;
   input: InputHandle<MoveInputWire>;
@@ -53,6 +62,8 @@ export interface Prediction {
   externalInput(): MoveInput | undefined;
   players(): PlayersMap | undefined;
   renderPos(id: string): { x: number; y: number } | undefined;
+  monsters(): MonstersMap | undefined;
+  renderMonsterPos(id: string): { x: number; y: number } | undefined;
   localAnim(): PlayerAnim;
   localFacing(): 1 | -1;
 }
@@ -75,6 +86,8 @@ export function createPrediction(room: Room): Prediction {
 
     attach(): void {
       predict.attachAll('players', { mode: 'lerp', fields: ['x', 'y'], delay: REMOTE_LERP_MS });
+      // a mob is never predicted, only interpolated — the same treatment a remote player gets
+      predict.attachAll('monsters', { mode: 'lerp', fields: ['x', 'y'], delay: REMOTE_LERP_MS });
     },
 
     attachLocal(): boolean {
@@ -146,6 +159,16 @@ export function createPrediction(room: Room): Prediction {
       const player = room.state?.players?.get(id) as PlayerState | undefined;
       if (!player) return undefined;
       return { x: predict.value(player, 'x'), y: predict.value(player, 'y') };
+    },
+
+    monsters(): MonstersMap | undefined {
+      return room.state?.monsters;
+    },
+
+    renderMonsterPos(id: string): { x: number; y: number } | undefined {
+      const mob = room.state?.monsters?.get(id) as Position | undefined;
+      if (!mob) return undefined;
+      return { x: predict.value(mob, 'x'), y: predict.value(mob, 'y') };
     },
 
     localAnim(): PlayerAnim {

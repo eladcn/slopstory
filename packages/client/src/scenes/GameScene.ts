@@ -13,8 +13,17 @@ interface NetPlayer {
   name: string;
 }
 
+interface NetMonster {
+  x: number;
+  y: number;
+  facing: number;
+  anim: string;
+  hp: number;
+}
+
 export class GameScene extends Phaser.Scene {
   private sprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private mobSprites = new Map<string, Phaser.GameObjects.Sprite>();
   private room?: Room;
   private prediction?: Prediction;
   private predicted = false;
@@ -65,6 +74,8 @@ export class GameScene extends Phaser.Scene {
     this.unwire?.();
     for (const sprite of this.sprites.values()) sprite.destroy();
     this.sprites.clear();
+    for (const sprite of this.mobSprites.values()) sprite.destroy();
+    this.mobSprites.clear();
 
     this.room = room;
     const prediction = createPrediction(room);
@@ -159,6 +170,28 @@ export class GameScene extends Phaser.Scene {
       if (live.has(key)) continue;
       sprite.destroy();
       this.sprites.delete(key);
+    }
+
+    // mobs are server-owned: never predicted, interpolated by the SDK's lerp exactly like a remote player
+    const liveMobs = new Set<string>();
+    prediction.monsters()?.forEach((mob: NetMonster, id: string) => {
+      liveMobs.add(id);
+      const pos = prediction.renderMonsterPos(id) ?? mob;
+      let sprite = this.mobSprites.get(id);
+      if (!sprite) {
+        sprite = this.add.sprite(pos.x, pos.y, 'mob-slime');
+        this.mobSprites.set(id, sprite);
+      }
+      sprite.setTexture('mob-slime');
+      sprite.setScale(mob.facing, 1); // facing flips the art; the y scale stays 1 so height is the texture's
+      // design/system/tokens.css: the art overhangs the 24x48 sim box each side with its FEET on the
+      // box baseline, so the centre sits half an art-height above the box's bottom edge
+      sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H - sprite.height / 2);
+    });
+    for (const [id, sprite] of this.mobSprites) {
+      if (liveMobs.has(id)) continue;
+      sprite.destroy();
+      this.mobSprites.delete(id);
     }
   }
 }

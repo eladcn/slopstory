@@ -1,5 +1,5 @@
 import { type Room } from '@colyseus/sdk';
-import { sanitizeInput } from '@slopstory/shared';
+import { kindOfMonsterId, sanitizeInput } from '@slopstory/shared';
 import { type Prediction } from './prediction';
 
 interface SelfState {
@@ -10,12 +10,21 @@ interface SelfState {
   serverX: number;
 }
 
+interface DevtoolMonster {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  hp: number;
+}
+
 declare global {
   interface Window {
     __slop?: {
       state: () => SelfState;
       remote: (id: string) => { x: number; y: number } | undefined;
       peers: () => string[];
+      monsters: () => DevtoolMonster[];
       input: (moveX: number, jump: boolean, down?: boolean, up?: boolean) => void;
       stop: () => void;
     };
@@ -39,6 +48,14 @@ export function installDevtools(room: Room, prediction: Prediction): void {
     remote: (id) => prediction.renderPos(id),
     // ids the client has been told about, self included — the two-tab check needs a peer id to read
     peers: () => [...(room.state?.players?.keys() ?? [])],
+    // the wire carries no kind field, so the authored one is read back off the id (`${kind}-${index}`)
+    monsters: () => {
+      const out: DevtoolMonster[] = [];
+      room.state?.monsters?.forEach((mob: { x: number; y: number; hp: number }, id: string) => {
+        out.push({ id, kind: kindOfMonsterId(id), x: mob.x, y: mob.y, hp: mob.hp });
+      });
+      return out;
+    },
     // the optional args stage `down`/`up` too — how #8's smoke test drives drop-through and the ladder
     input: (moveX, jump, down = false, up = false) =>
       prediction.setExternalInput(sanitizeInput({ moveX, jump, down, up })),
