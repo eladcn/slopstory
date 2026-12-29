@@ -12,10 +12,11 @@ import {
   kindOfMonsterId,
   type MoveInput,
 } from '@slopstory/shared';
+import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
 import { createPrediction, type Prediction } from '../src/prediction';
-import { tagSeat } from '../src/nametag';
+import { tagLook, tagSeat } from '../src/nametag';
 
 const FRAME_MS = 16;
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -554,4 +555,38 @@ describe('name tags', () => {
     expect(seat.x).toBe(100 + PLAYER_W / 2); // centred over the 24 px body
     expect(seat.y).toBe(200 - 4); // --nametag-gap above the head
   }, 30_000);
+
+  it('carries the design’s halo as tokens: ink ring stroke, hard shadow, identity colour', () => {
+    // jsdom resolves no custom properties off a sheet, so hand the root each token as its own value:
+    // whatever tagLook reads back is the token NAME it carries (same read-the-sheet spirit as hud.test.ts)
+    const dom = new JSDOM('<html><head></head><body></body></html>');
+    const html = dom.window.document.documentElement;
+    for (const name of [
+      '--font-hud',
+      '--text-xs',
+      '--nameplate-local',
+      '--nameplate-remote',
+      '--border-ink',
+      '--nametag-gap',
+    ])
+      html.style.setProperty(name, name);
+    (globalThis as { document?: Document }).document = dom.window.document;
+    const globals = globalThis as { getComputedStyle?: typeof globalThis.getComputedStyle };
+    globals.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+    try {
+      const local = tagLook(true);
+      const remote = tagLook(false);
+      expect(local.strokeColor).toBe('--border-ink'); // the .nametag ring ink
+      expect(remote.strokeColor).toBe('--border-ink');
+      expect(local.strokeThickness).toBeGreaterThan(0); // the design's 1 px ring, as a stroke
+      expect(local.shadowOffset).toBeGreaterThan(0); // the design's lone 2 px offset, as a shadow
+      expect(local.fontSize).toBe('--text-xs');
+      expect(local.color).toBe('--nameplate-local');
+      expect(remote.color).toBe('--nameplate-remote');
+      expect(local.color).not.toBe(remote.color);
+    } finally {
+      delete (globalThis as { document?: Document }).document;
+      delete globals.getComputedStyle;
+    }
+  });
 });

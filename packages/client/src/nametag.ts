@@ -7,6 +7,9 @@ export interface TagLook {
   fontSize: string;
   color: string;
   shadowColor: string;
+  strokeColor: string;
+  strokeThickness: number;
+  shadowOffset: number;
   gap: number;
 }
 
@@ -17,6 +20,10 @@ export function tagLook(local: boolean): TagLook {
     fontSize: token('--text-xs'),
     color: token(local ? '--nameplate-local' : '--nameplate-remote'),
     shadowColor: token('--border-ink'),
+    strokeColor: token('--border-ink'),
+    // the design's eight 1px --border-ink offsets add up to a ring: the stroke surrounds the glyph on every side, its lone 2px offset stays the shadow
+    strokeThickness: 1,
+    shadowOffset: 2,
     gap: Number.parseInt(token('--nametag-gap'), 10),
   };
 }

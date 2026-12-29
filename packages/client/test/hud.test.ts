@@ -2,17 +2,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import {
-  MAIN_WORLD,
-  MAX_PLAYERS,
-  PLAYER_NAMES,
-  VIEWPORT_H,
-  baseMaxHp,
-  expToNext,
-} from '@slopstory/shared';
+import { MAIN_WORLD, MAX_PLAYERS, PLAYER_NAMES, baseMaxHp, expToNext } from '@slopstory/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
-import { createHud, type Hud, type NameplatePos, wireRoom } from '../src/hud';
+import { createHud, type Hud, wireRoom } from '../src/hud';
 import { createPrediction, type Prediction } from '../src/prediction';
 import type { Room } from '@colyseus/sdk';
 
@@ -68,11 +61,6 @@ const rosterLabel = (root: HTMLElement): string =>
 const rosterRows = (root: HTMLElement): Element[] => [
   ...root.querySelectorAll('.roster .roster__row'),
 ];
-const plate = (root: HTMLElement, name: string): HTMLElement => {
-  const el = [...root.querySelectorAll('.nameplate')].find((p) => text(p) === name);
-  if (!el) throw new Error(`no nameplate reading ${name}`);
-  return el as HTMLElement;
-};
 
 // the bottom-right status strip: step 1's You chip, grown
 const strip = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>('.hud-me')!;
@@ -328,6 +316,10 @@ describe('game HUD', () => {
     expect(rosterRows(root)[0]?.className).toBe('roster__row roster__row--you');
     expect(text(root.querySelector('.hud-me .roster__row'))).toBe(PLAYER_NAMES[0]);
 
+    // the canvas tag is the only label over a body now: the DOM carries no plate, boxed or bare
+    expect(root.querySelectorAll('.nameplate').length).toBe(0);
+    expect(root.querySelectorAll('.nametag').length).toBe(0);
+
     // a screen reader hears the roster once: an unchanged roster touches no node in the live region
     const row = rosterRows(root)[0];
     const label = root.querySelector('.hud-right .label:not(.skeleton)');
@@ -411,24 +403,6 @@ describe('game HUD', () => {
     await attach(pa);
     await attach(pb);
 
-    // the scene's own frame loop: nameplates follow the lerped positions the client renders
-    const feed = (): void => {
-      const plates: NameplatePos[] = [];
-      a.state.players.forEach((player: NetPlayer, id: string) => {
-        const pos = pa.renderPos(id) ?? player;
-        plates.push({
-          id,
-          name: player.name,
-          local: id === a.sessionId,
-          worldX: pos.x,
-          worldY: pos.y,
-        });
-      });
-      hud.setNameplates(plates, 0);
-    };
-    feed();
-    const remoteRow = text(rosterRows(root)[1]);
-    const leftBefore = plate(root, remoteRow).style.left;
     const serverXBefore = raw(b, b.sessionId)!.x;
 
     let pillAtDrop = '';
@@ -441,12 +415,10 @@ describe('game HUD', () => {
     await wait(Math.max(0, UPTIME_MS - (Date.now() - joinedAt)));
     socketOf(a).terminate();
     await hold(pb, 1200, 1); // the peer keeps running on the server while this client holds its frame
-    feed();
 
     expect(pillAtDrop).toBe('Reconnecting');
     expect(rosterAtDrop).toBe(`Players 2/${MAX_PLAYERS}`);
     expect(raw(b, b.sessionId)!.x).toBeGreaterThan(serverXBefore); // the world did move on
-    expect(plate(root, remoteRow).style.left).toBe(leftBefore); // and it is still shown where it was
     expect(pill(root)).not.toBe('Connected');
 
     unwire();
@@ -601,23 +573,6 @@ describe('game HUD', () => {
     for (const selector of ['.hud-map', '.hud-right .panel', '.hud-controls', '.hud-me']) {
       expect(root.querySelector(selector)?.className).toContain('panel');
     }
-
-    hud.setNameplates(
-      [
-        { id: 'me', name: PLAYER_NAMES[0]!, local: true, worldX: 100, worldY: 200 },
-        { id: 'other', name: JO, local: false, worldX: 400, worldY: 300 },
-      ],
-      50,
-    );
-    expect([...root.querySelectorAll('.nameplate')].map(text)).toEqual([
-      `You · ${PLAYER_NAMES[0]}`,
-      JO,
-    ]);
-    const local = plate(root, `You · ${PLAYER_NAMES[0]}`);
-    expect(local.className).toBe('nameplate nameplate--local');
-    expect(local.style.left).toBe(`${100 + 12 - 50}px`);
-    expect(local.style.bottom).toBe(`${VIEWPORT_H - 200 + 8}px`);
-    expect(plate(root, JO).className).toBe('nameplate nameplate--remote');
 
     // the dialog body carries the live map name, not a string copied out of the mock
     const other = mount('Otherwood');

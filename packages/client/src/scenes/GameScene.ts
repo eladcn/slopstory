@@ -1,7 +1,7 @@
 import { type Room, Client } from '@colyseus/sdk';
 import { GROUND_CAP_H, MAIN_WORLD, PLAYER_H, PLAYER_W, type MoveInput } from '@slopstory/shared';
 import Phaser from 'phaser';
-import { createHud, type Hud, type NameplatePos, wireRoom } from '../hud';
+import { createHud, type Hud, wireRoom } from '../hud';
 import { tagLook, tagSeat, type TagLook } from '../nametag';
 import { installDevtools } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
@@ -109,8 +109,9 @@ export class GameScene extends Phaser.Scene {
 
     if (import.meta.env.DEV)
       installDevtools(room, prediction, (id) => {
-        const sprite = this.sprites.get(id);
-        if (!sprite) return undefined;
+        const avatar = this.sprites.get(id);
+        if (!avatar) return undefined;
+        const sprite = avatar.sprite;
         return {
           rotation: sprite.rotation,
           texture: sprite.texture.key,
@@ -178,7 +179,6 @@ export class GameScene extends Phaser.Scene {
     if (!players) return;
 
     const live = new Set<string>();
-    const plates: NameplatePos[] = [];
     players.forEach((player: NetPlayer, key: string) => {
       live.add(key);
       const local = key === room.sessionId;
@@ -191,31 +191,18 @@ export class GameScene extends Phaser.Scene {
             ? prediction.localAnim()
             : player.anim;
       const facing = local && this.predicted ? prediction.localFacing() : player.facing;
-<<<<<<< HEAD
       // the flat pose is the idle art on its side: same texture, same 2 px ink outline, no new asset
       const deadPose = anim === 'dead';
       const texture = `avatar-${deadPose ? 'idle' : anim}-${local ? 'local' : 'remote'}`;
       // rotating takes the box's height off the vertical, so the centre drops by half the difference:
       // the lying body's underside stays on the same baseline the standing feet occupied
       const centerY = deadPose ? pos.y + PLAYER_H - PLAYER_W / 2 : pos.y + PLAYER_H / 2;
-      let sprite = this.sprites.get(key);
-      if (!sprite) {
-        sprite = this.add.sprite(pos.x + PLAYER_W / 2, centerY, texture);
-        this.sprites.set(key, sprite);
-        if (local) this.cameras.main.startFollow(sprite, true);
-      }
-      sprite.setPosition(pos.x + PLAYER_W / 2, centerY);
-      sprite.setTexture(texture);
-      sprite.setRotation(deadPose ? Math.PI / 2 : 0);
-      sprite.setFlipX(facing < 0);
-=======
-      const texture = `avatar-${anim}-${local ? 'local' : 'remote'}`;
       const look = local ? this.tagLooks.local : this.tagLooks.remote;
       // the tag reads the same state entry as the body: the server's name, never a local guess or the sessionId
       const seat = tagSeat(player.name, pos.x, pos.y, look.gap);
       let avatar = this.sprites.get(key);
       if (!avatar) {
-        const sprite = this.add.sprite(seat.x, pos.y + PLAYER_H / 2, texture);
+        const sprite = this.add.sprite(seat.x, centerY, texture);
         const tag = this.add
           .text(seat.x, seat.y, seat.text, {
             fontFamily: look.fontFamily,
@@ -224,22 +211,21 @@ export class GameScene extends Phaser.Scene {
           })
           .setOrigin(0.5, 1)
           .setDepth(1) // above every body: the crowd never buries a name
-          .setShadow(1, 1, look.shadowColor, 0); // a hard ink offset, never a blur (tokens.css "shape")
+          .setStroke(look.strokeColor, look.strokeThickness)
+          .setShadow(look.shadowOffset, look.shadowOffset, look.shadowColor, 0); // a hard ink offset, never a blur (tokens.css "shape")
         avatar = { sprite, tag };
         this.sprites.set(key, avatar);
         if (local) this.cameras.main.startFollow(sprite, true);
       }
-      avatar.sprite.setPosition(seat.x, pos.y + PLAYER_H / 2);
+      avatar.sprite.setPosition(seat.x, centerY);
       avatar.sprite.setTexture(texture);
+      avatar.sprite.setRotation(deadPose ? Math.PI / 2 : 0);
       avatar.sprite.setFlipX(facing < 0);
       avatar.tag.setPosition(seat.x, seat.y);
       avatar.tag.setText(seat.text);
->>>>>>> a24a608 (feat(names): the server deals every name and each avatar wears a tag)
-      plates.push({ id: key, name: player.name, local, worldX: pos.x, worldY: pos.y });
       // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it
       if (local) this.hud.updateSelf(player);
     });
-    this.hud.setNameplates(plates, this.cameras.main.scrollX);
 
     for (const [key, avatar] of this.sprites) {
       if (live.has(key)) continue;
