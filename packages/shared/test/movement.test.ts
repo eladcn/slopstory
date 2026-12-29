@@ -15,13 +15,13 @@ import type { MoveInput, PlayerSim } from '../src/index';
 
 const dt = TICK_MS / 1000;
 const GROUND_Y = 640 - PLAYER_H;
-const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false };
-const JUMP: MoveInput = { moveX: 0, jump: true, up: false, down: false };
-const RUN_RIGHT: MoveInput = { moveX: 1, jump: false, up: false, down: false };
-const RUN_LEFT: MoveInput = { moveX: -1, jump: false, up: false, down: false };
-const UP: MoveInput = { moveX: 0, jump: false, up: true, down: false };
-const DOWN: MoveInput = { moveX: 0, jump: false, up: false, down: true };
-const DROP: MoveInput = { moveX: 0, jump: true, up: false, down: true };
+const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
+const JUMP: MoveInput = { moveX: 0, jump: true, up: false, down: false, attack: false };
+const RUN_RIGHT: MoveInput = { moveX: 1, jump: false, up: false, down: false, attack: false };
+const RUN_LEFT: MoveInput = { moveX: -1, jump: false, up: false, down: false, attack: false };
+const UP: MoveInput = { moveX: 0, jump: false, up: true, down: false, attack: false };
+const DOWN: MoveInput = { moveX: 0, jump: false, up: false, down: true, attack: false };
+const DROP: MoveInput = { moveX: 0, jump: true, up: false, down: true, attack: false };
 const LEDGE = MAIN_WORLD.platforms.find((pl) => pl.oneWay);
 if (!LEDGE) throw new Error('MAIN_WORLD needs an elevated one-way platform to jump on');
 const LEDGE_Y = LEDGE.y - PLAYER_H;
@@ -43,6 +43,11 @@ function sim(x: number = MAIN_WORLD.spawn.x, y: number = MAIN_WORLD.spawn.y): Pl
     prevJump: false,
     dropThroughLeftMs: 0,
     climbing: false,
+    prevAttack: false,
+    attackLeftMs: 0,
+    attackCooldownLeftMs: 0,
+    swingId: 0,
+    hitThisSwing: new Set<string>(),
   };
 }
 
@@ -120,7 +125,7 @@ describe('stepPlayer', () => {
     const tick = (i: number, heldKey: boolean) => {
       const jump = heldKey || i === 0 || rising || i % 2 === 0; // held on the rise, mashed every tick from the apex down
       const before = p.vy;
-      stepPlayer(p, { moveX: 0, jump, up: false, down: false }, MAIN_WORLD, dt);
+      stepPlayer(p, { moveX: 0, jump, up: false, down: false, attack: false }, MAIN_WORLD, dt);
       if (p.vy >= 0) rising = false;
       if (before >= 0 && p.vy < 0) launches++; // only a launch can turn vy negative again
       if (!p.onGround) air++;
@@ -140,7 +145,12 @@ describe('stepPlayer', () => {
     const p = sim(LEDGE.x + LEDGE.w - PLAYER_W - 16, LEDGE_Y);
     let air = 0;
     for (let i = 0; i < Math.round(3 / dt); i++) {
-      stepPlayer(p, { moveX: 1, jump: air === 0, up: false, down: false }, MAIN_WORLD, dt);
+      stepPlayer(
+        p,
+        { moveX: 1, jump: air === 0, up: false, down: false, attack: false },
+        MAIN_WORLD,
+        dt,
+      );
       if (!p.onGround) air++;
       if (air > 0 && p.onGround) break;
     }
@@ -152,7 +162,12 @@ describe('stepPlayer', () => {
     const p = sim(LEDGE.x + 16, LEDGE_Y);
     let air = 0;
     for (let i = 0; i < Math.round(3 / dt); i++) {
-      stepPlayer(p, { moveX: -1, jump: air === 0, up: false, down: false }, MAIN_WORLD, dt);
+      stepPlayer(
+        p,
+        { moveX: -1, jump: air === 0, up: false, down: false, attack: false },
+        MAIN_WORLD,
+        dt,
+      );
       if (!p.onGround) air++;
       if (air > 0 && p.onGround) break;
     }
@@ -208,7 +223,7 @@ describe('stepPlayer', () => {
     expect(p.onGround).toBe(true);
     expect(playerAnim(p)).toBe('run');
 
-    stepPlayer(p, { moveX: 1, jump: true, up: false, down: false }, MAIN_WORLD, dt);
+    stepPlayer(p, { moveX: 1, jump: true, up: false, down: false, attack: false }, MAIN_WORLD, dt);
     let apex = p.y;
     let apexAnim: string | undefined;
     for (let i = 0; i < Math.round(3 / dt) && !p.onGround; i++) {
@@ -338,7 +353,7 @@ describe('stepPlayer', () => {
     expect(p.climbing).toBe(true);
     expect(p.onGround).toBe(false);
     const before = p.y;
-    stepPlayer(p, { moveX: 0, jump: true, up: false, down: false }, MAIN_WORLD, dt);
+    stepPlayer(p, { moveX: 0, jump: true, up: false, down: false, attack: false }, MAIN_WORLD, dt);
     expect(p.climbing).toBe(false);
     expect(p.vy).toBeLessThan(-500); // a launch at jump strength, not the climb speed
     let apex = p.y;
@@ -481,7 +496,7 @@ describe('playerAnim', () => {
     const p = sim(LADDER_X, GROUND_Y);
     simulate(p, UP, 0.3); // mid-climb
     expect(playerAnim(p)).toBe('climb');
-    stepPlayer(p, { moveX: 0, jump: true, up: false, down: false }, MAIN_WORLD, dt);
+    stepPlayer(p, { moveX: 0, jump: true, up: false, down: false, attack: false }, MAIN_WORLD, dt);
     expect(p.climbing).toBe(false);
     expect(p.onGround).toBe(false);
     expect(playerAnim(p)).toBe('jump');
@@ -490,25 +505,40 @@ describe('playerAnim', () => {
 
 describe('sanitizeInput', () => {
   it('rejects garbage', () => {
-    expect(sanitizeInput(null)).toEqual({ moveX: 0, jump: false, up: false, down: false });
-    expect(sanitizeInput('x')).toEqual({ moveX: 0, jump: false, up: false, down: false });
+    expect(sanitizeInput(null)).toEqual({
+      moveX: 0,
+      jump: false,
+      up: false,
+      down: false,
+      attack: false,
+    });
+    expect(sanitizeInput('x')).toEqual({
+      moveX: 0,
+      jump: false,
+      up: false,
+      down: false,
+      attack: false,
+    });
     expect(sanitizeInput({ moveX: 99, jump: 'yes' })).toEqual({
       moveX: 1,
       jump: true,
       up: false,
       down: false,
+      attack: false,
     });
     expect(sanitizeInput({ moveX: Number.NaN, jump: 0 })).toEqual({
       moveX: 0,
       jump: false,
       up: false,
       down: false,
+      attack: false,
     });
     expect(sanitizeInput({ moveX: 0, jump: false, up: 1, down: 'x' })).toEqual({
       moveX: 0,
       jump: false,
       up: true,
       down: true,
+      attack: false,
     });
   });
 });

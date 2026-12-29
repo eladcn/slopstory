@@ -1,6 +1,7 @@
 import { type InputHandle, type Room } from '@colyseus/sdk';
 import { Predict } from '@colyseus/sdk/predict';
 import {
+  ATTACK_ACTIVE_MS,
   LOCAL_SMOOTH_MS,
   MAIN_WORLD,
   REMOTE_LERP_MS,
@@ -18,6 +19,7 @@ export interface MoveInputWire {
   jump: boolean;
   up: boolean;
   down: boolean;
+  attack: boolean;
 }
 
 interface PlayerState {
@@ -44,6 +46,11 @@ const IDLE_SIM: PlayerSim = {
   prevJump: false,
   dropThroughLeftMs: 0,
   climbing: false,
+  prevAttack: false,
+  attackLeftMs: 0,
+  attackCooldownLeftMs: 0,
+  swingId: 0,
+  hitThisSwing: new Set<string>(),
 };
 
 /** The decoded players map, taken off the SDK's own room state type. */
@@ -57,7 +64,14 @@ export interface Prediction {
   input: InputHandle<MoveInputWire>;
   attach(): void;
   attachLocal(): boolean;
-  step(count: number, moveX: -1 | 0 | 1, jump: boolean, down?: boolean, up?: boolean): void;
+  step(
+    count: number,
+    moveX: -1 | 0 | 1,
+    jump: boolean,
+    down?: boolean,
+    up?: boolean,
+    attack?: boolean,
+  ): void;
   setExternalInput(input: MoveInput | null): void;
   externalInput(): MoveInput | undefined;
   players(): PlayersMap | undefined;
@@ -79,6 +93,7 @@ export function createPrediction(room: Room): Prediction {
   let sim: PlayerSim | undefined; // the predicted sim; its existence means self is reconciling
   let external: MoveInput | null = null; // devtools-staged input held across frames like a pressed key
   const jumpBySeq = new Map<number, boolean>(); // jump held per sent input — the server's prevJump at the ack
+  let prevAttackKey = false; // rising edge of the attack key, so the pose opens once per press
 
   return {
     predict,
@@ -104,6 +119,11 @@ export function createPrediction(room: Room): Prediction {
         prevJump: false,
         dropThroughLeftMs: 0,
         climbing: false,
+        prevAttack: false,
+        attackLeftMs: 0,
+        attackCooldownLeftMs: 0,
+        swingId: 0,
+        hitThisSwing: new Set<string>(),
       };
       sim = live;
       predict.sim({
@@ -133,12 +153,24 @@ export function createPrediction(room: Room): Prediction {
       return true;
     },
 
-    step(count: number, moveX: -1 | 0 | 1, jump: boolean, down = false, up = false): void {
+    step(
+      count: number,
+      moveX: -1 | 0 | 1,
+      jump: boolean,
+      down = false,
+      up = false,
+      attack = false,
+    ): void {
       for (let i = 0; i < count; i++) {
         input.data.moveX = moveX;
         input.data.jump = jump;
         input.data.down = down;
         input.data.up = up;
+        input.data.attack = attack;
+        // the swing pose is cosmetic and local; the damage is the server's, and is never predicted
+        if (attack && !prevAttackKey && sim && sim.attackLeftMs <= 0)
+          sim.attackLeftMs = ATTACK_ACTIVE_MS;
+        prevAttackKey = attack;
         jumpBySeq.set(input.send(), jump);
       }
     },

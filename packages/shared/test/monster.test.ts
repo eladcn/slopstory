@@ -21,7 +21,7 @@ const GROUND_Y = GROUND.y - PLAYER_H; // 592: the y every standing body comes to
 const SLAB = MAIN_WORLD.platforms.find((p) => p.oneWay)!;
 const LADDER = MAIN_WORLD.ladders[0]!;
 const KIND = MONSTER_KINDS.slime!;
-const RUN_RIGHT = { moveX: 1, jump: false, up: false, down: false } as const;
+const RUN_RIGHT = { moveX: 1, jump: false, up: false, down: false, attack: false } as const;
 
 const mob = (id = 'slime-0'): MonsterSim => spawnMonster(id, KIND, MAIN_WORLD);
 
@@ -37,6 +37,11 @@ function player(x: number): PlayerSim {
     prevJump: false,
     dropThroughLeftMs: 0,
     climbing: false,
+    prevAttack: false,
+    attackLeftMs: 0,
+    attackCooldownLeftMs: 0,
+    swingId: 0,
+    hitThisSwing: new Set<string>(),
   };
 }
 

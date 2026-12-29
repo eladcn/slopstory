@@ -1,7 +1,15 @@
-import { PLAYER_H, PLAYER_W } from './constants';
+import {
+  ATTACK_ACTIVE_MS,
+  ATTACK_COOLDOWN_MS,
+  ATTACK_DAMAGE,
+  ATTACK_REACH,
+  MONSTER_RESPAWN_MS,
+  PLAYER_H,
+  PLAYER_W,
+} from './constants';
+import { MAIN_WORLD, type World } from './world';
 import { stepPlayer, type PlayerSim } from './movement';
 import type { MonsterKind } from './monsterData';
-import type { World } from './world';
 
 /**
  * A patrolling mob. It *is* a `PlayerSim` (plus its patrol), so it runs through the one movement
@@ -15,6 +23,10 @@ export interface MonsterSim extends PlayerSim {
   patrolX0: number;
   patrolX1: number;
   dir: 1 | -1;
+  /** A dead mob holds still off the wire until `respawnLeftMs` runs out; the flag never crosses it. */
+  dead: boolean;
+  /** Countdown (ms) to walking the patrol again, started by the hit that killed it. */
+  respawnLeftMs: number;
 }
 
 /** Mob ids are `${kind}-${index}` (MapRoom.onCreate); the kind is readable back off the id. */
@@ -40,11 +52,18 @@ export function spawnMonster(id: string, kind: MonsterKind, world: World): Monst
     prevJump: false,
     dropThroughLeftMs: 0,
     climbing: false,
+    prevAttack: false,
+    attackLeftMs: 0,
+    attackCooldownLeftMs: 0,
+    swingId: 0,
+    hitThisSwing: new Set<string>(),
     hp: kind.hp,
     patrolX0: kind.patrol.x0,
     patrolX1: kind.patrol.x1,
     dir: 1,
     speed: kind.speed,
+    dead: false,
+    respawnLeftMs: 0,
   };
 }
 
@@ -53,6 +72,86 @@ export function spawnMonster(id: string, kind: MonsterKind, world: World): Monst
  * is decided from the box's leading edge before the step, so x never leaves `[patrolX0, patrolX1]`.
  */
 export function stepMonster(m: MonsterSim, world: World, dt: number): void {
+  // a dead mob keeps the pose it died in, mid-air or not: the respawn countdown is the only clock it runs
+  if (m.dead) {
+    m.respawnLeftMs = Math.max(0, m.respawnLeftMs - dt * 1000);
+    return;
+  }
   if (m.dir > 0 ? m.x + PLAYER_W >= m.patrolX1 : m.x <= m.patrolX0) m.dir = (m.dir * -1) as 1 | -1;
-  stepPlayer(m, { moveX: m.dir, jump: false, up: false, down: false }, world, dt);
+  stepPlayer(m, { moveX: m.dir, jump: false, up: false, down: false, attack: false }, world, dt);
+}
+
+/** An axis-aligned box in world coords; `x + w` and `y + h` are its far edges. */
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The body's simulated box — 24 × 48 whatever the drawn art is (design/combat: art size ≠ hitbox). */
+export function bodyRect(b: { x: number; y: number }): Rect {
+  return { x: b.x, y: b.y, w: PLAYER_W, h: PLAYER_H };
+}
+
+/** The swing's box: ATTACK_REACH × PLAYER_H hanging off the facing edge, and never the other side. */
+export function attackHitbox(p: { x: number; y: number; facing: number }): Rect {
+  return {
+    x: p.facing > 0 ? p.x + PLAYER_W : p.x - ATTACK_REACH,
+    y: p.y,
+    w: ATTACK_REACH,
+    h: PLAYER_H,
+  };
+}
+
+/** The one AABB test: edges merely touching do not overlap, so every inequality is strict. */
+export function overlaps(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/** hp floored at 0; true only for the call that landed the killing blow, so one death per mob per tick. */
+export function applyDamage(m: MonsterSim, amount: number): boolean {
+  if (m.dead) return false;
+  m.hp = Math.max(0, m.hp - amount);
+  if (m.hp > 0) return false;
+  m.dead = true;
+  m.respawnLeftMs = MONSTER_RESPAWN_MS;
+  return true;
+}
+
+/** Back to the spawn pose at full hp — `spawnMonster` owns where that is, so the rule is not restated. */
+export function respawnMonster(m: MonsterSim, kind: MonsterKind): void {
+  Object.assign(m, spawnMonster(m.id, kind, MAIN_WORLD));
+}
+
+/**
+ * Opens a swing on the press edge. Both gates are needed: the live-window and cooldown countdowns stop a
+ * held key draining the mob, and `prevAttack` stops a key still down from opening the next swing.
+ */
+export function startSwing(p: PlayerSim, attack: boolean): void {
+  if (!attack || p.prevAttack) return;
+  if (p.attackLeftMs > 0 || p.attackCooldownLeftMs > 0) return;
+  p.attackLeftMs = ATTACK_ACTIVE_MS;
+  p.attackCooldownLeftMs = ATTACK_COOLDOWN_MS + ATTACK_ACTIVE_MS;
+  p.swingId = p.swingId + 1;
+  p.hitThisSwing = new Set<string>();
+}
+
+/**
+ * The room's hit resolution for one tick of one swing: the hitbox stays put while the active window
+ * runs, and `hitThisSwing` is what makes a mob overlapped for the whole window worth exactly one hit.
+ * Returns the ids it actually took damage this tick.
+ */
+export function resolveHits(p: PlayerSim, monsters: Iterable<MonsterSim>): string[] {
+  const landed: string[] = [];
+  if (p.attackLeftMs <= 0) return landed;
+  const box = attackHitbox(p);
+  const hit = p.hitThisSwing;
+  for (const m of monsters) {
+    if (m.dead || hit.has(m.id) || !overlaps(box, bodyRect(m))) continue;
+    hit.add(m.id);
+    applyDamage(m, ATTACK_DAMAGE);
+    landed.push(m.id);
+  }
+  return landed;
 }

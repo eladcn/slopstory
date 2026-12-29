@@ -1,5 +1,6 @@
 import { Client, type Room } from '@colyseus/sdk';
 import {
+  ATTACK_ACTIVE_MS,
   CLIMB_SPEED,
   MAIN_WORLD,
   MONSTER_KINDS,
@@ -25,8 +26,8 @@ const LEDGE_RIGHT_EDGE_X = ledge.x + ledge.w - PLAYER_W;
 const LADDER = MAIN_WORLD.ladders[0]!;
 const DECK = MAIN_WORLD.platforms.find((p) => p.oneWay && p.y === LADDER.y)!;
 const DECK_STAND_Y = DECK.y - PLAYER_H;
-const NEUTRAL: MoveInput = { moveX: 0, jump: false, up: false, down: false };
-const RUN: MoveInput = { moveX: 1, jump: false, up: false, down: false };
+const NEUTRAL: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
+const RUN: MoveInput = { moveX: 1, jump: false, up: false, down: false, attack: false };
 
 interface NetPlayer {
   x: number;
@@ -156,7 +157,7 @@ const MOUNT_FROM = { min: ledge.x - 20, max: ledge.x + 60 };
 const mountLedgeInput = (p: NetPlayer): MoveInput => {
   const inside = p.x >= MOUNT_FROM.min && p.x <= MOUNT_FROM.max;
   const moveX = p.x < MOUNT_FROM.min ? 1 : inside ? 1 : -1;
-  return { moveX, jump: inside && p.onGround, up: false, down: false };
+  return { moveX, jump: inside && p.onGround, up: false, down: false, attack: false };
 };
 const MOUNT_LEDGE = (p: NetPlayer): boolean => p.onGround && p.y === LEDGE_STAND_Y;
 
@@ -274,7 +275,7 @@ describe('client prediction', () => {
       id,
       'landed back on the ground',
       (p) => p.onGround && p.y === STAND_Y && p.x > ledge.x + ledge.w - PLAYER_W,
-      (p) => ({ moveX: 1, jump: p.onGround, up: false, down: false }),
+      (p) => ({ moveX: 1, jump: p.onGround, up: false, down: false, attack: false }),
     );
 
     await settle(pa);
@@ -380,6 +381,66 @@ describe('pre-state frames', () => {
   });
 });
 
+describe('local attack pose', () => {
+  it('draws the attack pose the frame the attack key goes down and returns to idle on its own', async () => {
+    // the same stub the pre-state frames test uses, grown into a working input handle —
+    // the SDK steps its predicted sim from onSend/at(), so send() must buffer and notify
+    const stubInput = () => {
+      const data: Record<string, unknown> = {};
+      const buffer = new Map<number, Record<string, unknown>>();
+      const listeners: ((seq: number) => void)[] = [];
+      let sent = 0;
+      return {
+        data,
+        send: () => {
+          buffer.set(++sent, { ...data });
+          listeners.forEach((l) => l(sent));
+          return sent;
+        },
+        onSend: (l: (seq: number) => void) => {
+          listeners.push(l);
+          return () => {};
+        },
+        at: (seq: number) => buffer.get(seq),
+        reckonTimeAt: () => 0,
+        get sentCount() {
+          return sent;
+        },
+        get lastProcessed() {
+          return sent; // inputs ack on arrival: no server here, no rollback to rehearse
+        },
+        get pendingCount() {
+          return 0;
+        },
+        epoch: 0,
+        subSteps: 1,
+        stepMs: TICK_MS,
+        stepSeconds: TICK_MS / 1000,
+        reset: () => {},
+      };
+    };
+    const stub = (): Room =>
+      ({
+        sessionId: 'me',
+        state: { players: new Map([['me', { x: 0, y: STAND_Y, vx: 0, vy: 0, onGround: true }]]) },
+        serializer: { decoder: {} },
+        input: () => stubInput(),
+      }) as unknown as Room;
+
+    const prediction = createPrediction(stub());
+    expect(prediction.attachLocal()).toBe(true);
+    expect(prediction.localAnim()).toBe('idle');
+
+    // one frame with the attack key down: the pose opens immediately, on the local tab
+    prediction.step(1, 0, false, false, false, true);
+    expect(prediction.localAnim()).toBe('attack');
+
+    // release the key and let the frames run: the pose decays on its own, like the server's does
+    await hold(prediction, 4 * ATTACK_ACTIVE_MS, NEUTRAL);
+    expect(prediction.localAnim()).toBe('idle');
+  }, 30_000);
+});
+
 describe('drop-through and ladders over the real server', () => {
   it('down+jump on the ledge drops the player to the ground and they do not pop back', async () => {
     const { a } = await joinPair();
@@ -397,7 +458,7 @@ describe('drop-through and ladders over the real server', () => {
       id,
       'dropped through the ledge to the ground',
       (p) => p.onGround && p.y === STAND_Y,
-      () => ({ moveX: 0, jump: true, up: false, down: true }),
+      () => ({ moveX: 0, jump: true, up: false, down: true, attack: false }),
     );
     const dropMs = performance.now() - t0;
     await settle(pa);
@@ -439,7 +500,7 @@ describe('drop-through and ladders over the real server', () => {
       id,
       'stood on the high deck',
       (p) => p.onGround && p.y === DECK_STAND_Y,
-      () => ({ moveX: 0, jump: false, up: true, down: false }),
+      () => ({ moveX: 0, jump: false, up: true, down: false, attack: false }),
     );
     const climbMs = performance.now() - t0;
     const truth = raw(a, id)!;

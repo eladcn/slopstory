@@ -25,7 +25,7 @@ declare global {
       remote: (id: string) => { x: number; y: number } | undefined;
       peers: () => string[];
       monsters: () => DevtoolMonster[];
-      input: (moveX: number, jump: boolean, down?: boolean, up?: boolean) => void;
+      input: (moveX: number, jump: boolean, down?: boolean, up?: boolean, attack?: boolean) => void;
       stop: () => void;
     };
   }
@@ -56,9 +56,9 @@ export function installDevtools(room: Room, prediction: Prediction): void {
       });
       return out;
     },
-    // the optional args stage `down`/`up` too — how #8's smoke test drives drop-through and the ladder
-    input: (moveX, jump, down = false, up = false) =>
-      prediction.setExternalInput(sanitizeInput({ moveX, jump, down, up })),
+    // the optional args stage `down`, `up` and `attack` too — the only way the browser tools press a key
+    input: (moveX, jump, down = false, up = false, attack = false) =>
+      prediction.setExternalInput(sanitizeInput({ moveX, jump, down, up, attack })),
     // releases the held key so the scene goes back to the keyboard
     stop: () => prediction.setExternalInput(null),
   };

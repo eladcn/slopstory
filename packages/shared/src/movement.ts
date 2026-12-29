@@ -16,6 +16,16 @@ export interface PlayerSim {
   /** Countdown (ms) during which one-way platforms do not catch the player — drop-through. */
   dropThroughLeftMs: number;
   climbing: boolean;
+  /** The attack key as it arrived last step, so a swing starts on the press edge and never on a hold. */
+  prevAttack: boolean;
+  /** Countdown (ms) of the live hitbox window; > 0 is a swing still in the air in front of the box. */
+  attackLeftMs: number;
+  /** Countdown (ms) until this body may open another swing. */
+  attackCooldownLeftMs: number;
+  /** Counts swings, so `hitThisSwing` can be read as “already hit by THIS swing”. */
+  swingId: number;
+  /** Mob ids the current swing has already damaged; emptied when the swing starts. */
+  hitThisSwing: Set<string>;
   /** px/s override; players leave it unset (RUN_SPEED), a mob sets it once at spawn. */
   speed?: number;
 }
@@ -39,6 +49,10 @@ function landsOn(p: PlayerSim, pl: Platform): boolean {
 /** Pure, fixed-step player integration. Mutates `p`. Screen coords: +y is down. */
 export function stepPlayer(p: PlayerSim, input: MoveInput, world: World, dt: number): void {
   if (p.dropThroughLeftMs > 0) p.dropThroughLeftMs = Math.max(0, p.dropThroughLeftMs - dt * 1000);
+  // both swing countdowns decay here, the one step the client's prediction runs too, or the two disagree
+  if (p.attackLeftMs) p.attackLeftMs = Math.max(0, p.attackLeftMs - dt * 1000);
+  if (p.attackCooldownLeftMs)
+    p.attackCooldownLeftMs = Math.max(0, p.attackCooldownLeftMs - dt * 1000);
 
   // ponytail: per-entity speed lives on the sim until mob kinds differ enough to want their own step
   p.vx = input.moveX * (p.speed ?? RUN_SPEED);
@@ -106,9 +120,12 @@ export function stepPlayer(p: PlayerSim, input: MoveInput, world: World, dt: num
   if (!landed && !p.climbing) p.onGround = false;
 
   p.prevJump = input.jump;
+  p.prevAttack = input.attack;
 }
 
-export function playerAnim(p: PlayerSim): 'idle' | 'run' | 'jump' | 'climb' {
+export function playerAnim(p: PlayerSim): 'idle' | 'run' | 'jump' | 'climb' | 'attack' {
+  // a swing is a swing whether the body is on the ground or mid-air, so it outranks the fall and the climb
+  if (p.attackLeftMs > 0) return 'attack';
   if (p.climbing) return 'climb'; // a climb is airborne — checked first or it reads as jump
   if (!p.onGround) return 'jump';
   if (Math.abs(p.vx) > 0) return 'run';

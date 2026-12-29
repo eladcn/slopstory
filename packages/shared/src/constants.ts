@@ -17,3 +17,8 @@ export const PING_MAX_RETRIES = 2; // missed probes before the server terminates
 export const MAX_PLAYERS = 64; // one map's seat limit; the channel list and the HUD print this same number
 export const TICK_P95_BUDGET_MS = 16; // a tick's wall-clock budget: half of TICK_MS, the capacity bar
 export const TICK_STATS_WINDOW = 150; // ticks per percentile sample (≈5 s at TICK_MS = 33)
+export const ATTACK_DAMAGE = 12; // hp one confirmed swing takes off a mob — three swings fell the 30 hp Bramblet
+export const ATTACK_REACH = 40; // px of hitbox in front of the 24×48 box: nothing farther is ever hit
+export const ATTACK_ACTIVE_MS = 180; // how long a swing's hitbox is live — just over five ticks, so it spans several hit loops
+export const ATTACK_COOLDOWN_MS = 400; // dead time after a swing: a held attack key buys one hit, never a drain
+export const MONSTER_RESPAWN_MS = 8000; // how long a killed mob stays off the map before it walks its patrol again
