@@ -1,13 +1,21 @@
 import crypto from 'node:crypto';
 import express from 'express';
-import { normalizeHandle, validateHandle, validatePassword } from '@slopstory/shared';
+import {
+  LOOK_INVALID,
+  NAME_TAKEN,
+  isLook,
+  normalizeCharacterName,
+  normalizeHandle,
+  validateCharacterName,
+  validateHandle,
+  validatePassword,
+} from '@slopstory/shared';
 import { passwordHash, passwordVerify } from './passwords';
-import { statements } from './store';
+import { statements, type SessionAccountRow } from './store';
 import { allow } from './throttle';
 
 const COOKIE = 'slop_session';
 const MAX_AGE = 2_592_000; // 30 days
-const NAME_TAKEN = 'That name is taken';
 const UNKNOWN_ACCOUNT = 'We could not find that account';
 const tooMany = (seconds: number): string =>
   `Too many attempts. You can try again in ${seconds} seconds.`;
@@ -121,6 +129,72 @@ export function createAuthRouter(): express.Router {
       return;
     }
     res.status(200).json({ handle: row.handle });
+  });
+
+  return router;
+}
+
+function accountOf(req: express.Request): SessionAccountRow | undefined {
+  const token = parseCookies(req)[COOKIE];
+  return token ? statements().handleByToken.get(tokenHash(token)) : undefined;
+}
+
+export function createCharacterRouter(): express.Router {
+  const router = express.Router();
+  router.use(express.json());
+
+  router.get('/', (req, res) => {
+    const account = accountOf(req);
+    if (!account) {
+      res.status(401).json({});
+      return;
+    }
+    const character = statements().characterByAccount.get(account.id);
+    if (!character) {
+      // 404 is a real state, not a failure: it is what puts the gate on the Create screen.
+      res.status(404).json({});
+      return;
+    }
+    res.status(200).json({ name: character.name, look: character.look });
+  });
+
+  router.post('/', (req, res) => {
+    const account = accountOf(req);
+    if (!account) {
+      res.status(401).json({});
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = text(body.name);
+    const refusal = validateCharacterName(name);
+    if (refusal) {
+      res.status(400).json({ error: refusal });
+      return;
+    }
+    const look = text(body.look);
+    if (!isLook(look)) {
+      res.status(400).json({ error: LOOK_INVALID });
+      return;
+    }
+    const gate = allow(req.ip ?? 'unknown');
+    if (!gate.allowed) {
+      res.status(429).json({
+        error: tooMany(gate.retryAfterSeconds),
+        retryAfterSeconds: gate.retryAfterSeconds,
+      });
+      return;
+    }
+    const stored = normalizeCharacterName(name);
+    try {
+      statements().insertCharacter.run(account.id, stored, look, Date.now());
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      // PRIMARYKEY is an account that already holds its one character — the same refusal.
+      if (code !== 'SQLITE_CONSTRAINT_UNIQUE' && code !== 'SQLITE_CONSTRAINT_PRIMARYKEY') throw err;
+      res.status(409).json({ error: NAME_TAKEN });
+      return;
+    }
+    res.status(201).json({ name: stored, look });
   });
 
   return router;
