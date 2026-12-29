@@ -315,7 +315,28 @@ it('the slime lays a player flat on the idle art and the respawn stands them who
     await hold(tab.page, [Math.abs(dx) < 16 ? 0 : dx > 0 ? 1 : -1, false, false, false]);
     await wait(50);
   }
-  await release(tab.page);
+  // the key stays DOWN through the death: prediction drives the local body off the local keyboard, so a
+  // corpse that ignores the server but not the player would run away on its own tab and lie flat on the
+  // other. state().x is the DRAWN position (renderPos), the only place that bug is visible — state().anim
+  // is prediction-derived and can never read dead, and the pose's texture cannot see a running body.
+  await wait(200); // let NO_INPUT settle the body before sampling
+  const held = await hold(tab.page, [1, true, false, false]);
+  const deadSamples: string[] = [];
+  const holdUntil = Date.now() + Math.max(600, RESPAWN_MS - 900);
+  while (Date.now() < holdUntil) {
+    if ((await tab.page.evaluate(() => window.__slop!.self()))?.dead) {
+      const s = await state(tab.page);
+      deadSamples.push(`${s.x.toFixed(2)},${s.y.toFixed(2)}`);
+    }
+    await wait(25);
+  }
+  expect(deadSamples.length).toBeGreaterThan(5);
+  // a tolerance, not exact equality: local smoothing settles toward the server value over LOCAL_SMOOTH_MS
+  // (~0.2 px across this window). With the gate above removed the same samples spread 41 px while dead.
+  const xs = deadSamples.map((s) => Number(s.split(',')[0]));
+  expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(5);
+  void held;
+  await release(tab.page); // before the respawn lands, or the still-held jump makes them hop off spawn
 
   // the flat pose is the idle art on its side: the same texture key a standing idle wears, no new asset
   const flat = await poll(

@@ -138,13 +138,18 @@ export class GameScene extends Phaser.Scene {
     const jump = this.cursors.space.isDown || up;
     const moveX: MoveInput['moveX'] = right === left ? 0 : right ? 1 : -1;
     const held = prediction.externalInput(); // devtools-staged input, held like a pressed key
+    // the server owns death, but prediction runs the local body off the local keyboard: while the wire
+    // says dead the local steps must be idle too, or the corpse runs on one tab and lies flat on the other
+    const dead = room.state?.players?.get(room.sessionId)?.anim === 'dead';
+    const idle: MoveInput = { moveX: 0, jump: false, down: false, up: false };
+    const frame = dead ? idle : (held ?? { moveX, jump, down, up });
     // send the due steps first, then read render values — the SDK warns on the reverse order
     prediction.step(
       prediction.predict.tick(performance.now()),
-      held?.moveX ?? moveX,
-      held?.jump ?? jump,
-      held?.down ?? down,
-      held?.up ?? up,
+      frame.moveX,
+      frame.jump,
+      frame.down,
+      frame.up,
     );
 
     // the frames before the first state message have no players map: input flows, sync waits
