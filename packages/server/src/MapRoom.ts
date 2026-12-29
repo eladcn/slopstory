@@ -5,6 +5,7 @@ import {
   MONSTER_KINDS,
   PLAYER_NAMES,
   TICK_MS,
+  TICK_STATS_WINDOW,
   playerAnim,
   sanitizeInput,
   spawnMonster,
@@ -14,7 +15,7 @@ import {
   type MonsterSim,
   type PlayerSim,
 } from '@slopstory/shared';
-import { MapState, Monster, MoveInputSchema, Player } from './state';
+import { MapState, Monster, MoveInputSchema, Player, TickStats } from './state';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false };
 
@@ -30,18 +31,17 @@ function writeMonster(entry: Monster, m: MonsterSim): void {
 export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   autoDispose = false;
 
-  // the HUD promises `/8`; the room is what makes that number true
-  maxClients = MAX_PLAYERS;
-
   inputs = this.defineInput(MoveInputSchema, { bufferMaxSize: 8 });
 
   private sims = new Map<string, PlayerSim>();
+  private tickSamples: number[] = [];
 
   // keyed by a stable per-kind id (`${kind}-${index}`), so a late joiner sees the same mob, not a new one
   private monsters = new Map<string, MonsterSim>();
 
   onCreate(): void {
     this.state = new MapState();
+    this.state.stats = new TickStats();
     MAIN_WORLD.monsters.forEach((spawn, index) => {
       const id = `${spawn.kind}-${index}`;
       const kind = MONSTER_KINDS[spawn.kind];
@@ -58,6 +58,9 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   }
 
   onJoin(client: Client): void {
+    // the cap is a game rule, so the rejection is ours to read; nothing is created for a rejected join
+    if (this.state.players.size >= MAX_PLAYERS) throw new Error('Map is full');
+
     const x = MAIN_WORLD.spawn.x + 40 * this.state.players.size;
     this.sims.set(client.sessionId, {
       x,
@@ -89,6 +92,8 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   }
 
   private tick(ctx: StepContext): void {
+    const started = performance.now();
+
     for (const [sessionId, sim] of this.sims) {
       // one input per step; the idle frame stops a frozen tab, bufferMaxSize bounds a flood
       const frame = this.inputs.get(sessionId)?.next({ idle: NO_INPUT });
@@ -113,5 +118,16 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       if (!entry) continue;
       writeMonster(entry, mob);
     }
+
+    this.tickSamples.push(performance.now() - started);
+    if (this.tickSamples.length < TICK_STATS_WINDOW) return;
+
+    // percentile = the sorted value at floor(q * n)
+    // ponytail: sorting 150 numbers every ~5 s; reach for a histogram when the bench says it is hot
+    const sorted = [...this.tickSamples].sort((a, b) => a - b);
+    this.state.stats.p50Ms = sorted[Math.floor(0.5 * sorted.length)]!;
+    this.state.stats.p95Ms = sorted[Math.floor(0.95 * sorted.length)]!;
+    this.state.stats.playerCount = this.state.players.size;
+    this.tickSamples = [];
   }
 }
