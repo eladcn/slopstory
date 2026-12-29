@@ -13,6 +13,7 @@
     "@colyseus/schema": "^5",
     "@colyseus/ws-transport": "^0.18",
     "@slopstory/shared": "*",
+    "better-sqlite3": "^13.2.0",
     "express": "^5"
   },
   "devDependencies": {
