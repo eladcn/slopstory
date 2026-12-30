@@ -1,5 +1,5 @@
 import { type Room } from '@colyseus/sdk';
-import { MAX_PLAYERS, expToNext } from '@slopstory/shared';
+import { MAX_PLAYERS, VIEWPORT_H, expToNext } from '@slopstory/shared';
 
 // Structure, classes and copy come from design/hud/hud.html, and the bottom-right strip from
 // design/combat/combat.html; every value is a token from design/system/tokens.css.
@@ -20,16 +20,47 @@ export interface SelfStats {
   maxHp: number;
 }
 
+/** One mob's bar over its body: the seat `tagSeat` gave it, and the hp the wire is reporting for it. */
+export interface MobBar {
+  id: string;
+  hp: number;
+  maxHp: number;
+  worldX: number;
+  worldY: number;
+}
+
+/** The mob the top-centre chip is answering for, with the numbers read off `MONSTER_KINDS`. */
+export interface EngagedMob {
+  id: string;
+  name: string;
+  hp: number;
+  maxHp: number;
+}
+
+export type FloatKind = 'damage' | 'kill' | 'exp';
+
 export interface Hud {
   setConnection(state: ConnectionState, handle?: string): void;
   setRoster(players: RosterPlayer[]): void;
   updateSelf(self: SelfStats): void;
+  setMobBars(bars: MobBar[], cameraScrollX: number): void;
+  setEngagedMob(mob: EngagedMob | undefined): void;
+  spawnFloat(
+    kind: FloatKind,
+    text: string,
+    worldX: number,
+    worldY: number,
+    cameraScrollX: number,
+  ): void;
   setSkin(skin: 'day' | 'high-contrast'): void;
   setOnReconnect(cb: () => void): void;
   destroy(): void;
 }
 
 const HINT_STORAGE_KEY = 'slopstory.hud.hint';
+// past the sheet's 900 ms rise: a float whose animationend never came (a hidden tab, or jsdom, which never
+// animates at all) is still let go by this timer, so the stage cannot fill up with old numbers
+const FLOAT_LIFETIME_MS = 1500;
 // whoever authors damage owns the real low-HP rule; the strip only renders the state the server
 // sends, and the word changes with the hue so the fill is never the only signal (WCAG 1.4.1).
 const HP_LOW_FRACTION = 0.25;
@@ -75,6 +106,13 @@ const SHEET = `
   .controls-list li { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary); letter-spacing: var(--tracking-label); text-transform: uppercase; list-style: none; }
   .controls-list ul { margin: 0; padding: 0; }
   .callout__url { display: inline-block; margin-top: var(--space-2); padding: 0 var(--space-2); background: var(--surface-sunken); border: var(--border-1) solid var(--border-ink); color: var(--text-primary); font-size: var(--text-sm); }
+  /* The engaged-mob chip, copied verbatim from design/combat/combat.html's <style>: the top-centre anchor
+   * and the mob's name and number. The bar over the body answers "is it hurt"; this answers "how hurt". */
+  .hud-target { top: var(--space-4); left: 50%; transform: translateX(-50%); }
+  .target { display: flex; flex-direction: column; gap: var(--space-1); min-width: 208px; }
+  .target__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); }
+  .target__name { font-size: var(--text-sm); color: var(--mob-accent); letter-spacing: var(--tracking-label); }
+  .target__hp { font-size: var(--text-sm); color: var(--text-primary); letter-spacing: var(--tracking-label); }
   .hud-dialog { text-align: center; min-width: calc(var(--tile) * 12); }
   .scrim { position: absolute; inset: 0; background: var(--surface-scrim); z-index: 4; }
 `;
@@ -285,12 +323,17 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     }
   }
 
+  /** The same clamped ratio a meter fill wears, as the percentage the sheet wants. */
+  function percent(cur: number, max: number): string {
+    return `${max > 0 ? Math.round(Math.min(1, Math.max(0, cur / max)) * 100) : 0}%`;
+  }
+
   /** A meter draws a ratio it was given, clamped so an impossible one cannot reach the screen. */
   function renderMeter(row: HTMLElement, fillClass: string, cur: number, max: number): void {
     const meter = row.querySelector<HTMLElement>('.meter')!;
     const fill = doc.createElement('div');
     fill.className = `meter__fill ${fillClass}`;
-    fill.style.width = `${max > 0 ? Math.round(Math.min(1, Math.max(0, cur / max)) * 100) : 0}%`;
+    fill.style.width = percent(cur, max);
     const value = doc.createElement('span');
     value.className = 'meter__value';
     value.textContent = `${cur} / ${max}`;
@@ -320,6 +363,109 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     }
     renderMeter(hpRow, low ? 'meter__fill--hp-low' : 'meter__fill--hp', self.hp, self.maxHp);
     renderMeter(expRow, 'meter__fill--xp', self.exp, expToNext(self.level));
+  }
+
+  // the three pieces of hit feedback, all world-seated: a bar per live mob, one chip, and the floats in flight
+  const bars = new Map<string, HTMLElement>();
+  const floats = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+  let chip: HTMLElement | undefined;
+  let chipKey: string | undefined; // undefined until a mob is engaged, so the live region speaks once per change
+
+  /**
+   * The one world→stage conversion in this file, in the shape the deleted `setNameplates` used: x comes off
+   * the camera, y comes off the floor of the stage. `.mob__bar` and `.float` carry position, transform and
+   * width themselves, so nothing here sets any of those.
+   */
+  function place(el: HTMLElement, worldX: number, worldY: number, cameraScrollX: number): void {
+    el.style.left = `${worldX - cameraScrollX}px`;
+    el.style.bottom = `${VIEWPORT_H - worldY}px`;
+  }
+
+  /** One numberless meter per mob, seated where `tagSeat` said. No text, ever: the chip owns the number. */
+  function setMobBars(next: MobBar[], cameraScrollX: number): void {
+    const live = new Set<string>();
+    for (const bar of next) {
+      live.add(bar.id);
+      let el = bars.get(bar.id);
+      if (!el) {
+        el = doc.createElement('div');
+        el.className = 'meter meter--sm mob__bar';
+        const fill = doc.createElement('div');
+        fill.className = 'meter__fill meter__fill--hp';
+        el.append(fill);
+        bars.set(bar.id, el);
+        root.append(el);
+      }
+      el.querySelector<HTMLElement>('.meter__fill')!.style.width = percent(bar.hp, bar.maxHp);
+      place(el, bar.worldX, bar.worldY, cameraScrollX);
+    }
+    for (const [id, el] of bars) {
+      if (live.has(id)) continue;
+      el.remove();
+      bars.delete(id);
+    }
+  }
+
+  /** The top-centre chip, or nothing: a mob that is dead or forgotten leaves no zeroed number behind. */
+  function setEngagedMob(mob: EngagedMob | undefined): void {
+    if (!mob) {
+      chip?.remove();
+      chip = undefined;
+      chipKey = undefined;
+      return;
+    }
+    const key = `${mob.id}|${mob.name}|${mob.hp}|${mob.maxHp}`;
+    if (chip && key === chipKey) return; // patches land ~19 Hz: a number that did not move writes no node
+    chipKey = key;
+    if (!chip) {
+      const box = doc.createElement('div');
+      box.className = 'hud-anchor hud-target panel target';
+      box.setAttribute('role', 'status');
+      box.setAttribute('aria-live', 'polite');
+      const head = doc.createElement('div');
+      head.className = 'target__head';
+      const name = doc.createElement('span');
+      name.className = 'target__name';
+      const hp = doc.createElement('span');
+      hp.className = 'target__hp';
+      const meter = doc.createElement('div');
+      meter.className = 'meter meter--sm';
+      meter.setAttribute('aria-hidden', 'true');
+      const fill = doc.createElement('div');
+      fill.className = 'meter__fill meter__fill--hp';
+      head.append(name, hp);
+      meter.append(fill);
+      box.append(head, meter);
+      chip = box;
+      root.append(box);
+    }
+    chip.querySelector<HTMLElement>('.target__name')!.textContent = mob.name;
+    chip.querySelector<HTMLElement>('.target__hp')!.textContent = `${mob.hp} / ${mob.maxHp}`;
+    chip.querySelector<HTMLElement>('.meter__fill')!.style.width = percent(mob.hp, mob.maxHp);
+  }
+
+  /** One transient word rising off a body: the kind and the text are the caller's, nothing is decided here. */
+  function spawnFloat(
+    kind: FloatKind,
+    text: string,
+    worldX: number,
+    worldY: number,
+    cameraScrollX: number,
+  ): void {
+    const el = doc.createElement('span');
+    el.className = `float float--${kind}`;
+    el.setAttribute('aria-hidden', 'true');
+    el.textContent = text;
+    place(el, worldX, worldY, cameraScrollX);
+    const drop = (): void => {
+      const timer = floats.get(el);
+      if (timer !== undefined) clearTimeout(timer);
+      floats.delete(el);
+      el.remove();
+    };
+    el.addEventListener('animationend', drop);
+    floats.set(el, setTimeout(drop, FLOAT_LIFETIME_MS));
+    root.append(el);
   }
 
   function setSkin(skin: 'day' | 'high-contrast'): void {
@@ -366,6 +512,9 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     setConnection,
     setRoster,
     updateSelf,
+    setMobBars,
+    setEngagedMob,
+    spawnFloat,
     setSkin,
     setOnReconnect(cb: () => void): void {
       onReconnect = cb;
@@ -373,6 +522,16 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     destroy(): void {
       doc.removeEventListener('keydown', onKeydown);
       contrast?.removeEventListener?.('change', onContrast);
+      for (const el of bars.values()) el.remove();
+      bars.clear();
+      for (const [el, timer] of floats) {
+        clearTimeout(timer);
+        el.remove();
+      }
+      floats.clear();
+      chip?.remove();
+      chip = undefined;
+      chipKey = undefined;
       for (const el of added) el.remove();
     },
   };

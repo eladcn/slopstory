@@ -1,8 +1,18 @@
 import { type Room, Client } from '@colyseus/sdk';
-import { GROUND_CAP_H, MAIN_WORLD, PLAYER_H, PLAYER_W, type MoveInput } from '@slopstory/shared';
+import {
+  ENGAGED_MOB_MS,
+  GROUND_CAP_H,
+  MAIN_WORLD,
+  MONSTER_KINDS,
+  PLAYER_H,
+  PLAYER_W,
+  type MoveInput,
+  kindOfMonsterId,
+} from '@slopstory/shared';
 import Phaser from 'phaser';
-import { createHud, type Hud, wireRoom } from '../hud';
+import { createHud, type Hud, type MobBar, wireRoom } from '../hud';
 import { tagLook, tagSeat, type TagLook } from '../nametag';
+import { token } from '../tokens';
 import { installDevtools } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
 
@@ -45,6 +55,11 @@ export class GameScene extends Phaser.Scene {
   private unwire?: () => void;
   private frozen = false;
   private tagLooks!: { local: TagLook; remote: TagLook };
+  private mobLift!: number;
+  /** Last hp seen on the wire per mob: a decrease from here is the only confirmed hit the client gets. */
+  private lastMobHp = new Map<string, number>();
+  /** The mob the chip is answering for, and when it was last hit; undefined means no chip is up. */
+  private engaged?: { id: string; at: number };
 
   constructor() {
     super('game');
@@ -53,6 +68,7 @@ export class GameScene extends Phaser.Scene {
   async create(): Promise<void> {
     // read once the document is up, like BootScene reads its colours
     this.tagLooks = { local: tagLook(true), remote: tagLook(false) };
+    this.mobLift = Number.parseInt(token('--space-1'), 10); // the bar sits one token above the drawn art
     // ladders under platforms, so a platform cap hides the rung that meets it
     for (const l of MAIN_WORLD.ladders)
       this.add.tileSprite(l.x + l.w / 2, l.y + l.h / 2, l.w, l.h, 'ladder-tile');
@@ -93,6 +109,12 @@ export class GameScene extends Phaser.Scene {
     this.sprites.clear();
     for (const sprite of this.mobSprites.values()) sprite.destroy();
     this.mobSprites.clear();
+    // a re-join starts the furniture from nothing: no bar for a mob this connection no longer sees, and
+    // no chip carried over from a fight it has no memory of
+    this.hud.setMobBars([], 0);
+    this.hud.setEngagedMob(undefined);
+    this.lastMobHp.clear();
+    this.engaged = undefined;
 
     this.room = room;
     const prediction = createPrediction(room);
@@ -245,6 +267,8 @@ export class GameScene extends Phaser.Scene {
 
     // mobs are server-owned: never predicted, interpolated by the SDK's lerp exactly like a remote player
     const liveMobs = new Set<string>();
+    const scrollX = this.cameras.main.scrollX;
+    const bars: MobBar[] = [];
     prediction.monsters()?.forEach((mob: NetMonster, id: string) => {
       liveMobs.add(id);
       const pos = prediction.renderMonsterPos(id) ?? mob;
@@ -258,11 +282,36 @@ export class GameScene extends Phaser.Scene {
       // design/system/tokens.css: the art overhangs the 24x48 sim box each side with its FEET on the
       // box baseline, so the centre sits half an art-height above the box's bottom edge
       sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H - sprite.height / 2);
+
+      // maxHp has no source for a kind the client does not author, so that mob wears no furniture at all
+      const kind = MONSTER_KINDS[kindOfMonsterId(id)];
+      if (!kind) return;
+      // the bar, the chip and the float all sit on tagSeat's seat: the one derivation for "above a body"
+      const artTop = sprite.y - sprite.height / 2;
+      const seat = tagSeat(kind.name, pos.x, artTop, this.mobLift);
+      bars.push({ id, hp: mob.hp, maxHp: kind.hp, worldX: seat.x, worldY: seat.y });
+      // an hp DECREASE on the wire is the only server-confirmed damage signal there is: first sight of a
+      // mob and the respawn's increase are both silence
+      const seen = this.lastMobHp.get(id);
+      this.lastMobHp.set(id, mob.hp);
+      if (seen === undefined || mob.hp >= seen) return;
+      this.hud.spawnFloat('damage', `-${seen - mob.hp}`, seat.x, seat.y, scrollX);
+      this.hud.setEngagedMob({ id, name: kind.name, hp: mob.hp, maxHp: kind.hp });
+      this.engaged = { id, at: performance.now() };
     });
     for (const [id, sprite] of this.mobSprites) {
       if (liveMobs.has(id)) continue;
       sprite.destroy();
       this.mobSprites.delete(id);
+    }
+    this.hud.setMobBars(bars, scrollX);
+    // the chip is one mob's and only while its hits are fresh: killed (off the wire) or stale, it goes
+    if (
+      this.engaged &&
+      (!liveMobs.has(this.engaged.id) || performance.now() - this.engaged.at > ENGAGED_MOB_MS)
+    ) {
+      this.hud.setEngagedMob(undefined);
+      this.engaged = undefined;
     }
   }
 }

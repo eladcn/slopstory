@@ -24,6 +24,7 @@ export const ATTACK_REACH = 40; // px of hitbox in front of the 24×48 box: noth
 export const ATTACK_ACTIVE_MS = 180; // how long a swing's hitbox is live — just over five ticks, so it spans several hit loops
 export const ATTACK_COOLDOWN_MS = 400; // dead time after a swing: a held attack key buys one hit, never a drain
 export const MONSTER_RESPAWN_MS = 8000; // how long a killed mob stays off the map before it walks its patrol again
+export const ENGAGED_MOB_MS = 3000; // a mob keeps the engaged-mob chip until this long after its last confirmed hit
 
 // progression: the server owns these four numbers, the HUD only prints them (design/combat/)
 export const HP_BASE = 60; // HP at level 1
