@@ -269,6 +269,41 @@ describe('applyDamage, death and respawn', () => {
     expect(m.respawnLeftMs).toBe(MONSTER_RESPAWN_MS - dt * 1000);
   });
 
+  it('takes nothing from a swing over the patch it died on once the delete took it off the live iterable', () => {
+    const p = player(500);
+    const m = mob(500 + PLAYER_W + 8); // the patch it is going to die on, well inside the swing's box
+    const live: MonsterSim[] = [m]; // what the room's hit loop iterates: the live mobs, as the wire has them
+
+    let felledIn = 0; // counted so a swing that damages nothing fails here rather than spinning forever
+    while (!m.dead && felledIn < 20) {
+      press(p, live);
+      felledIn++;
+    }
+    expect(m.dead, `the room's own presses felled it (${felledIn} swings tried)`).toBe(true);
+
+    live.length = 0; // MapRoom.tick's state.monsters.delete(id): the mob is off the iterable the hits read
+    const swingOverTheGrave = (): string[] => {
+      startSwing(p, true);
+      stepPlayer(p, { ...NO_INPUT, attack: true }, MAIN_WORLD, dt);
+      const landed = resolveHits(p, live);
+      hold(p, live, false, TICKS_SWING + 1); // a press, never a hold
+      return landed;
+    };
+
+    expect(swingOverTheGrave()).toEqual([]);
+    expect(swingOverTheGrave()).toEqual([]);
+    expect(m.hp).toBe(0); // no damage, no second death, hp still floored where it died
+    expect(m.dead).toBe(true);
+    expect(m.respawnLeftMs).toBe(MONSTER_RESPAWN_MS); // the clock the delete started is never restarted
+
+    // the box really did cover the patch: a mob stood there by the same swing, at the same moment, is hit
+    const control = mob(500 + PLAYER_W + 8);
+    live.push(m, control); // the dead one is back in the room's view exactly as the sim keeps it
+    expect(swingOverTheGrave()).toEqual([control.id]);
+    expect(control.hp).toBe(KIND.hp - ATTACK_DAMAGE);
+    expect(m.hp).toBe(0);
+  });
+
   it('respawns at full hp, on the patrol spot, walking again', () => {
     const m = mob(KIND.patrol.x0 + 120);
     applyDamage(m, KIND.hp);
