@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { GROUND_CAP_H, TILE } from '@slopstory/shared';
 import { encodePng } from './png';
 
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -74,6 +75,19 @@ interface Placed extends Cell {
   x: number;
   y: number;
 }
+interface RecipeRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  token: string;
+}
+interface Recipe {
+  key: string;
+  width: number;
+  height: number;
+  rects: RecipeRect[];
+}
 
 const BLOCK = /\.([A-Za-z0-9_-]+)\s*\{([^}]*)\}/g;
 const GRADIENT =
@@ -109,6 +123,17 @@ function parseRootTokens(tokensCss: string): Map<string, string> {
   }
   if (tokens.size === 0) throw new Error('tokens.css :root declares no colour token');
   return tokens;
+}
+
+/** A `--foo: 12px` declaration in the same `:root` block the colours come from. */
+function rootPx(tokensCss: string, token: string): number {
+  const rootBlock = /:root\s*\{([^}]*)\}/.exec(tokensCss)?.[1];
+  const px =
+    rootBlock === undefined
+      ? undefined
+      : new RegExp(`${token}:\\s*([\\d.]+)px`).exec(rootBlock)?.[1];
+  if (px === undefined) throw new Error(`tokens.css :root has no ${token} in px`);
+  return Number(px);
 }
 
 function gradientsOf(body: string, where: string): Gradient[] {
@@ -324,6 +349,105 @@ function rasterise(
 }
 
 /**
+ * The four keys GameScene asks for by texture key. BootScene drew them with `Graphics` until now, so
+ * every rect is one of its `fillRect`/`strokeRect` calls transcribed verbatim at DRAWN (CSS) size: a
+ * tileSprite repeats a frame smaller than its box rather than stretching it, and the mob's height feeds
+ * GameScene's seat maths. They are generator-owned recipes — not `frames.json` frames, not Layers — so
+ * `deriveCodeMap` is never asked about their colours, which still all come from `:root` tokens.
+ */
+function worldRecipes(tokensCss: string, tokens: Map<string, string>): Cell[] {
+  const outline = rootPx(tokensCss, '--avatar-outline');
+  const mobW = rootPx(tokensCss, '--mob-w');
+  const mobH = rootPx(tokensCss, '--mob-h');
+  // BootScene's own rail width and rung pitch, transcribed, not read off the design's .ladder block.
+  const rail = 4;
+  const rungPitch = 12;
+  const ink = (x: number, y: number, w: number, h: number): RecipeRect => ({
+    x,
+    y,
+    w,
+    h,
+    token: '--border-ink',
+  });
+
+  const recipes: Recipe[] = [
+    {
+      key: 'ground-cap',
+      width: TILE,
+      height: GROUND_CAP_H,
+      rects: [
+        ink(0, 0, TILE, 2),
+        { x: 0, y: 2, w: TILE, h: 4, token: '--world-grass-light' },
+        { x: 0, y: 6, w: TILE, h: 4, token: '--world-grass' },
+        { x: 0, y: 10, w: TILE, h: 2, token: '--world-grass-dark' },
+      ],
+    },
+    {
+      key: 'loam-tile',
+      width: TILE,
+      height: TILE,
+      rects: [
+        { x: 0, y: 0, w: TILE, h: TILE, token: '--world-loam' },
+        { x: 0, y: 0, w: TILE, h: 4, token: '--world-loam-light' },
+        { x: 0, y: 20, w: TILE, h: 12, token: '--world-loam-dark' },
+      ],
+    },
+    {
+      key: 'ladder-tile',
+      width: TILE,
+      height: TILE,
+      rects: [
+        // BootScene never cleared the Graphics between the loam fill and the ladder, so the rung tile
+        // really carries loam behind its rails today; the screen has that, so the recipe must too.
+        { x: 0, y: 0, w: TILE, h: TILE, token: '--world-loam' },
+        { x: 0, y: 0, w: TILE, h: 4, token: '--world-loam-light' },
+        { x: 0, y: 20, w: TILE, h: 12, token: '--world-loam-dark' },
+        ink(0, 0, rail, TILE),
+        ink(TILE - rail, 0, rail, TILE),
+        { x: 0, y: 0, w: TILE, h: rail, token: '--world-ladder-rung' },
+        { x: 0, y: rungPitch, w: TILE, h: rail, token: '--world-ladder-rung' },
+        { x: 0, y: rungPitch * 2, w: TILE, h: rail, token: '--world-ladder-rung' },
+      ],
+    },
+    {
+      key: 'mob-slime',
+      width: mobW,
+      height: mobH,
+      rects: [
+        { x: 0, y: 0, w: mobW, h: mobH, token: '--mob-body' },
+        { x: outline, y: mobH - 8, w: mobW - outline * 2, h: 4, token: '--mob-body-dark' },
+        { x: 6, y: mobH - 4, w: 6, h: 2, token: '--mob-body-dark' },
+        { x: mobW - 12, y: mobH - 4, w: 6, h: 2, token: '--mob-body-dark' },
+        { x: 6, y: 4, w: 4, h: 4, token: '--mob-accent' },
+        { x: 14, y: 4, w: 4, h: 4, token: '--mob-accent' },
+        { x: 22, y: 4, w: 4, h: 4, token: '--mob-accent' },
+        { x: 6, y: 10, w: 4, h: 8, token: '--mob-eye' },
+        { x: mobW - 10, y: 10, w: 4, h: 8, token: '--mob-eye' },
+        // strokeRect(outline/2, outline/2, mobW-outline, mobH-outline) at lineStyle width outline
+        ink(0, 0, mobW, outline),
+        ink(0, mobH - outline, mobW, outline),
+        ink(0, 0, outline, mobH),
+        ink(mobW - outline, 0, outline, mobH),
+      ],
+    },
+  ];
+
+  return recipes.map((recipe) => {
+    const cell = newCell(recipe.key, { srcW: recipe.width, srcH: recipe.height });
+    for (const rect of recipe.rects) {
+      const hex = tokens.get(rect.token);
+      if (hex === undefined)
+        throw new Error(`tokens.css :root has no ${rect.token} (${recipe.key})`);
+      const rgb = rgbOf(hex, rect.token);
+      for (let y = rect.y; y < rect.y + rect.h; y++) {
+        for (let x = rect.x; x < rect.x + rect.w; x++) fill(cell, x, y, rgb);
+      }
+    }
+    return cell;
+  });
+}
+
+/**
  * ponytail: naive shelf packer — sorted keys, left to right, wrapping at 1024 px. The atlas
  * fits in a few rows today; when it stops fitting, swap in a real bin packer here.
  */
@@ -375,7 +499,14 @@ export function bake(outDir: string): void {
   const codeMap = deriveCodeMap(frames, spritesBytes.toString('utf8'));
   const tokens = parseRootTokens(tokensBytes.toString('utf8'));
 
-  const { width, height, placed } = pack(rasterise(frames, codeMap, tokens));
+  const cells = [
+    ...rasterise(frames, codeMap, tokens),
+    ...worldRecipes(tokensBytes.toString('utf8'), tokens),
+  ];
+  if (new Set(cells.map((cell) => cell.key)).size !== cells.length) {
+    throw new Error('two atlas cells share a key');
+  }
+  const { width, height, placed } = pack(cells.sort((a, b) => byText(a.key, b.key)));
   const atlas = new Uint8Array(width * height * 4);
   for (const cell of placed) blit(atlas, width, cell);
 

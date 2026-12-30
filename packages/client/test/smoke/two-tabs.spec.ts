@@ -23,8 +23,9 @@ import {
   RUN_SPEED,
   TICK_MS,
   VIEWPORT_W,
+  expToNext,
 } from '@slopstory/shared';
-import { type Browser, type Page } from 'puppeteer-core';
+import { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../../server/test/helpers/server';
 import { launchBrowser, openPage, poll, type SmokePage } from './browser';
@@ -75,6 +76,12 @@ const slopReady = (page: Page): Promise<unknown> =>
  * fault; every other console error and every page error still counts. */
 const DESIGNED_PROBE_401 = /Failed to load resource:.*\bauth\/me$/;
 
+/** This tab aborts the atlas request itself, so Chrome's line for that aborted file is the case
+ * working; the gate's designed 401 is still forgiven too. */
+const ABORTED_ATLAS = new RegExp(
+  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\/assets\/world\.(png|json)$`,
+);
+
 /** The page opens on the account gate, so a smoke tab enters the way a visitor does: as a guest. */
 async function enterAsGuest(page: Page): Promise<void> {
   await poll(
@@ -124,8 +131,13 @@ function track(label: string, tab: SmokePage): SmokePage {
   return tab;
 }
 
-async function open(label: string, url: string): Promise<SmokePage> {
-  const smoke = track(label, await openPage(browser, label, url, DESIGNED_PROBE_401));
+async function open(
+  label: string,
+  url: string,
+  expected: RegExp = DESIGNED_PROBE_401,
+  intercept?: (request: HTTPRequest) => void,
+): Promise<SmokePage> {
+  const smoke = track(label, await openPage(browser, label, url, expected, intercept));
   await enterAsGuest(smoke.page);
   return smoke;
 }
@@ -1501,6 +1513,92 @@ it("a closed tab leaves no orphan name tag on the surviving tab's display list",
   expect(seen.peers, 'this seat is still on the wire').toContain(bid);
   console.log(`[reap] ${ownA} closed; B's display list reads ${JSON.stringify(seen.tags)}`);
 }, 120_000);
+
+/** Where one texture's bytes come from, as src/devtools.ts declares it. */
+interface SlopTexture {
+  source: 'atlas' | 'canvas' | 'missing';
+  w: number;
+  h: number;
+}
+const texturesIn = (page: Page): Promise<Record<string, SlopTexture>> =>
+  page.evaluate(() => window.__slop!.textures());
+const WORLD_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile', 'mob-slime'];
+const POSE_KEYS = ['idle', 'run', 'jump', 'climb', 'attack'].flatMap((pose) =>
+  ['local', 'remote'].map((who) => `avatar-${pose}-${who}`),
+);
+
+it('the world is drawn out of the committed atlas and only the ten poses are still boot-drawn', async () => {
+  const tab = await open('atlas-world', BASE_URL(dev.port));
+  await slopReady(tab.page);
+
+  const textures = await poll(
+    () => texturesIn(tab.page),
+    (seen) => WORLD_KEYS.every((key) => seen[key]?.source === 'atlas'),
+    'the four world keys to be regions of the atlas',
+  );
+  // drawn (CSS) size, not source size: a tileSprite repeats a frame rather than stretch it
+  expect(textures['ground-cap']).toEqual({ source: 'atlas', w: 32, h: 12 });
+  for (const key of ['loam-tile', 'ladder-tile', 'mob-slime']) {
+    expect(textures[key], `${key} is not an atlas region at drawn size`).toEqual({
+      source: 'atlas',
+      w: 32,
+      h: 32,
+    });
+  }
+  for (const key of POSE_KEYS) {
+    expect(textures[key]?.source, `${key} is not a rectangle drawn at boot`).toBe('canvas');
+  }
+  expect(
+    Object.entries(textures).filter(([, seen]) => seen.source === 'missing'),
+    'a texture the game names has no pixels behind it',
+  ).toEqual([]);
+
+  // the screen a player who lost the atlas would NOT see: no art-failure dialog anywhere
+  expect(
+    await tab.page.evaluate(() => document.body.innerText.includes('Art failed to load')),
+  ).toBe(false);
+  // and the screen a player who has it does see: the strip numbers, a roster seat and the pill
+  const strip = await poll(
+    () => tab.page.evaluate(() => document.querySelector('.hud-me')?.textContent ?? ''),
+    (text) => text.includes('Lv 1') && text.includes(`0 / ${expToNext(1)}`),
+    'the strip to read Lv 1 and 0 / 24',
+  );
+  expect(strip).toContain(`0 / ${expToNext(1)}`);
+  const [seat] = await poll(
+    () => rows(tab.page),
+    (list) => list.length === 1,
+    'the roster to carry this seat',
+  );
+  expect(PLAYER_NAMES).toContain(seat?.replace(' · You', ''));
+  expect(await pillText(tab.page)).toContain('Connected');
+}, 90_000);
+
+it('an atlas that never arrives reports the art failure instead of starting the game', async () => {
+  const tab = await open('no-art', BASE_URL(dev.port), ABORTED_ATLAS, (request) =>
+    request.url().includes('/assets/world.') ? void request.abort() : void request.continue(),
+  );
+
+  const dialog = await poll(
+    () =>
+      tab.page.evaluate(() =>
+        [...document.querySelectorAll('[role="alertdialog"]')]
+          .filter((el) => !el.hasAttribute('hidden'))
+          .map((el) => el.textContent ?? '')
+          .join('|'),
+      ),
+    (text) => text.includes('Art failed to load'),
+    'the art-failure dialog',
+  );
+  expect(dialog).toContain('Art failed to load');
+  expect(
+    await tab.page.evaluate(() =>
+      [...document.querySelectorAll('button')].some((b) => b.textContent === 'Reload'),
+    ),
+    'the dialog offers a way back in',
+  ).toBe(true);
+  // create() returned before the game scene ran, so nothing was drawn and no devtools were installed
+  expect(await tab.page.evaluate(() => typeof window.__slop)).toBe('undefined');
+}, 90_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);

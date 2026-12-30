@@ -13,8 +13,9 @@ import Phaser from 'phaser';
 import { createHud, type Hud, type MobBar, wireRoom } from '../hud';
 import { tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
-import { installDevtools } from '../devtools';
+import { installDevtools, type DevtoolTexture } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
+import { WORLD_ATLAS } from './BootScene';
 
 interface NetPlayer {
   x: number;
@@ -129,7 +130,33 @@ export class GameScene extends Phaser.Scene {
       this.cameras.main.stopFollow();
     });
 
-    if (import.meta.env.DEV)
+    if (import.meta.env.DEV) {
+      // Phaser's own Text and TileSprite pipelines mint UUID-keyed display canvases: they are not art
+      // the game asked for, so provenance is only reported for the textures it names.
+      const uuidKey = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      const readTextures = (): Record<string, DevtoolTexture> => {
+        const atlasImage = this.textures.get(WORLD_ATLAS).source[0]?.image;
+        const out: Record<string, DevtoolTexture> = {};
+        for (const key of this.textures.getTextureKeys()) {
+          if (key.startsWith('__') || uuidKey.test(key)) continue;
+          const texture = this.textures.get(key);
+          const frame = texture.get(texture.firstFrame);
+          const image = frame?.source?.image;
+          out[key] = {
+            source:
+              image === undefined || image === null
+                ? 'missing'
+                : image === atlasImage
+                  ? 'atlas'
+                  : image instanceof HTMLCanvasElement
+                    ? 'canvas'
+                    : 'missing',
+            w: frame?.width ?? 0,
+            h: frame?.height ?? 0,
+          };
+        }
+        return out;
+      };
       installDevtools(
         room,
         prediction,
@@ -148,7 +175,9 @@ export class GameScene extends Phaser.Scene {
           this.children.list
             .filter((obj): obj is Phaser.GameObjects.Text => obj instanceof Phaser.GameObjects.Text)
             .map((tag) => String(tag.text)),
+        readTextures,
       );
+    }
   }
 
   private async reconnect(): Promise<void> {
