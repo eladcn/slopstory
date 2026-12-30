@@ -20,6 +20,9 @@ Open http://localhost:2567 — the server serves the client and the game socket 
 Set `PORT=...` to move it; `NODE_ENV=production npm run dev` serves the built `packages/client/dist`.
 Every command a contributor needs is in `AGENTS.md`.
 
+Shipped as one container: `docker compose up --build`, then the same URL (the host port follows
+`PORT`, e.g. `PORT=8080 docker compose up --build`).
+
 ## Controls
 
 - `←` `→` or `A` / `D` — run

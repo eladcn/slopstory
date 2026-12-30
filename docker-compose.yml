@@ -1,0 +1,8 @@
+services:
+  slopstory:
+    build: .
+    # One port, one URL: the server serves the client and the game socket on 2567 inside the
+    # container; PORT moves the host side only (PORT=8080 docker compose up --build).
+    ports:
+      - '${PORT:-2567}:2567'
+    restart: unless-stopped

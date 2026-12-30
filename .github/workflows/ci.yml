@@ -17,3 +17,11 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+
+  build-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Built and thrown away: this job exists so a Dockerfile a PR broke fails red here, not after merge.
+      - run: docker buildx build --tag slopstory:ci .
