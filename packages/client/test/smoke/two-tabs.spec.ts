@@ -23,7 +23,7 @@ import {
   TICK_MS,
 } from '@slopstory/shared';
 import { type Browser, type Page } from 'puppeteer-core';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../../server/test/helpers/server';
 import { launchBrowser, openPage, poll, type SmokePage } from './browser';
 
@@ -114,14 +114,25 @@ async function driveUntil(
 let browser: Browser;
 let dev: TestServer;
 let prod: TestServer | undefined;
-const opened: { label: string; errors: string[] }[] = [];
+const opened: { label: string; errors: string[]; page?: Page }[] = [];
+
+/** A tab's page errors are captured as strings at open, so the tab itself can go once its case is done. */
+function track(label: string, tab: SmokePage): SmokePage {
+  opened.push({ label, errors: tab.errors, page: tab.page });
+  return tab;
+}
 
 async function open(label: string, url: string): Promise<SmokePage> {
-  const smoke = await openPage(browser, label, url, DESIGNED_PROBE_401);
-  opened.push({ label, errors: smoke.errors });
+  const smoke = track(label, await openPage(browser, label, url, DESIGNED_PROBE_401));
   await enterAsGuest(smoke.page);
   return smoke;
 }
+
+// Tabs are opened per case and never referenced again, so they go when the case does: each live tab costs
+// a Chromium renderer and the file's ~14 of them together pass the sandbox's memory wall.
+afterEach(async () => {
+  for (const tab of opened) if (tab.page && !tab.page.isClosed()) await tab.page.close();
+});
 
 beforeAll(async () => {
   const distIndex = path.join(repoRoot, 'packages/client/dist/index.html');
@@ -430,8 +441,7 @@ async function openSignedIn(
   handle: string,
   token: string,
 ): Promise<SmokePage> {
-  const tab = await openPage(browser, label, url, DESIGNED_PROBE_401);
-  opened.push({ label, errors: tab.errors });
+  const tab = track(label, await openPage(browser, label, url, DESIGNED_PROBE_401));
   await tab.page.setCookie({ name: 'slop_session', value: token, url });
   await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await poll(
@@ -475,8 +485,7 @@ const rows = (page: Page): Promise<string[]> =>
   page.evaluate(() =>
     [...document.querySelectorAll('.roster .roster__row')].map((r) => r.textContent ?? ''),
   );
-const plates = (page: Page): Promise<string[]> =>
-  page.evaluate(() => [...document.querySelectorAll('.nameplate')].map((p) => p.textContent ?? ''));
+const tagsIn = (page: Page): Promise<string[]> => page.evaluate(() => window.__slop!.tags());
 
 /** The name this tab's own roster row is drawn under — the seat the server dealt it. */
 async function ownName(tab: SmokePage): Promise<string> {
@@ -536,15 +545,17 @@ it('a signed-in tab and a guest tab read their own seats and each other', async 
     (list) => list.includes(signedName),
     'the guest tab to draw the signed-in player by name',
   );
+  // the over-body labels are the canvas tags now (#47 removed the DOM plate), so "what each tab draws"
+  // is read off the scene's display list through the devtools tag read
   await poll(
-    () => plates(signed.page),
-    (list) => list.includes(guestName) && list.includes(`You · ${signedName}`),
-    'the signed-in tab to plate both seats',
+    () => tagsIn(signed.page),
+    (list) => list.includes(guestName) && list.includes(signedName),
+    'the signed-in tab to tag both seats',
   );
   await poll(
-    () => plates(guest.page),
-    (list) => list.includes(signedName) && list.includes(`You · ${guestName}`),
-    'the guest tab to plate both seats',
+    () => tagsIn(guest.page),
+    (list) => list.includes(signedName) && list.includes(guestName),
+    'the guest tab to tag both seats',
   );
 }, 120_000);
 // ---------------------------------------------------------------------------
@@ -1159,6 +1170,52 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
     `[kill-and-respawn] killed again in ${fighter.presses} presses and it left both tabs`,
   );
 }, 240_000);
+
+const peersIn = (page: Page): Promise<string[]> => page.evaluate(() => window.__slop!.peers());
+// Past the ws keepalive window the server reaps a hard-killed client on (~1 s of missed probes), so a tag
+// still on the list by here is the sweep having left it behind, not the reap being slow.
+const REAP_WAIT_MS = 30_000;
+
+it("a closed tab leaves no orphan name tag on the surviving tab's display list", async () => {
+  const a = await open('reap-A', BASE_URL(dev.port));
+  const b = await open('reap-B', BASE_URL(dev.port));
+  await slopReady(a.page);
+  await slopReady(b.page);
+  const aid = await a.page.evaluate(() => window.__slop!.state().id);
+  const bid = await b.page.evaluate(() => window.__slop!.state().id);
+
+  // the seat each tab owns is the name its own roster row is drawn under, and names are server-dealt and
+  // distinct among live seats — so the two tag texts to watch are known before either tab goes away
+  const ownA = await ownName(a);
+  const ownB = await ownName(b);
+  expect(ownA).not.toBe(ownB);
+  await poll(
+    () => Promise.all([tagsIn(a.page), tagsIn(b.page)]),
+    ([ta, tb]) => ta.includes(ownA) && ta.includes(ownB) && tb.includes(ownA) && tb.includes(ownB),
+    `both tabs to draw ${ownA} and ${ownB}`,
+  );
+  await poll(
+    () => peersIn(b.page),
+    (peers) => peers.includes(aid),
+    `B sees peer ${aid}`,
+  );
+
+  await a.page.close(); // the tab goes hard: only the server's keepalive window takes its seat off the map
+
+  const seen = await poll(
+    async () => ({ tags: await tagsIn(b.page), peers: await peersIn(b.page) }),
+    (v) => !v.tags.includes(ownA) && v.tags.includes(ownB) && !v.peers.includes(aid),
+    `B to drop ${ownA}'s tag and peer ${aid} while keeping its own`,
+    REAP_WAIT_MS,
+  );
+  expect(seen.tags, `no orphan text object for ${ownA} is left on B's display list`).not.toContain(
+    ownA,
+  );
+  expect(seen.tags, "B's own tag is still on its display list").toContain(ownB);
+  expect(seen.peers, 'the departed seat is off the wire').not.toContain(aid);
+  expect(seen.peers, 'this seat is still on the wire').toContain(bid);
+  console.log(`[reap] ${ownA} closed; B's display list reads ${JSON.stringify(seen.tags)}`);
+}, 120_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);

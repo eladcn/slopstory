@@ -35,7 +35,7 @@ function install(entry: WireEntry | undefined, pose?: (id: string) => unknown): 
       monsters: new Map(),
     },
   } as unknown as Room;
-  installDevtools(room, {} as Prediction, (pose ?? (() => undefined)) as never);
+  installDevtools(room, {} as Prediction, (pose ?? (() => undefined)) as never, () => []);
   return (globalThis as { window: { __slop: Slop } }).window.__slop;
 }
 

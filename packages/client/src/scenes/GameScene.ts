@@ -108,16 +108,25 @@ export class GameScene extends Phaser.Scene {
     });
 
     if (import.meta.env.DEV)
-      installDevtools(room, prediction, (id) => {
-        const avatar = this.sprites.get(id);
-        if (!avatar) return undefined;
-        const sprite = avatar.sprite;
-        return {
-          rotation: sprite.rotation,
-          texture: sprite.texture.key,
-          bottom: sprite.getBounds().bottom,
-        };
-      });
+      installDevtools(
+        room,
+        prediction,
+        (id) => {
+          const avatar = this.sprites.get(id);
+          if (!avatar) return undefined;
+          const sprite = avatar.sprite;
+          return {
+            rotation: sprite.rotation,
+            texture: sprite.texture.key,
+            bottom: sprite.getBounds().bottom,
+          };
+        },
+        // the read goes to the display list rather than `sprites`, so a tag the sweep drops is still seen
+        () =>
+          this.children.list
+            .filter((obj): obj is Phaser.GameObjects.Text => obj instanceof Phaser.GameObjects.Text)
+            .map((tag) => String(tag.text)),
+      );
   }
 
   private async reconnect(): Promise<void> {
