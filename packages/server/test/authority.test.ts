@@ -126,7 +126,7 @@ describe('server-owned progression', () => {
           name: 'OwnName',
         }),
       ),
-    ).toEqual(['moveX', 'jump', 'up', 'down']);
+    ).toEqual(['moveX', 'jump', 'up', 'down', 'attack']);
 
     console.log(
       `[authority] ${attacker.sessionId} sent hp 1 / maxHp 9999 / level 99 / exp 999999; ` +
