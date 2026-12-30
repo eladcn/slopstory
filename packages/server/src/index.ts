@@ -77,8 +77,12 @@ function fatal(err: unknown): void {
 }
 
 httpServer.on('error', fatal);
-// channel 1 exists before the first join, so a no-option join always lands on it regardless of what got made first
+// channel 1 exists before the first join, so a no-option join always lands on it regardless of what got made
+// first; createRoom is unconditional, so ask first — a second channel-1 room would make the list report 0
 server
   .listen(PORT)
-  .then(() => matchMaker.createRoom('map', { channel: 1 }))
+  .then(async () => {
+    if (!(await matchMaker.findOneRoomAvailable('map', { channel: 1 })))
+      await matchMaker.createRoom('map', { channel: 1 });
+  })
   .catch(fatal);

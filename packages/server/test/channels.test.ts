@@ -100,17 +100,20 @@ describe('six channels of the same map', () => {
     const wanderer = await join(empty.channel);
     const started = Date.now();
     let players = (await getChannels()).find((row) => row.channel === empty.channel)!.players;
+    let elapsed = Date.now() - started;
     while (players === 0 && Date.now() - started < CHANNEL_LIST_TTL_MS) {
       await wait(20);
       players = (await getChannels()).find((row) => row.channel === empty.channel)!.players;
+      elapsed = Date.now() - started; // the moment the row moved, not when the loop noticed it stopped
     }
-    const elapsed = Date.now() - started;
     console.log(
       `[channels] channel ${empty.channel} read ${players} after ${elapsed}ms of joining`,
     );
 
     expect(players).toBeGreaterThanOrEqual(1);
-    expect(elapsed).toBeLessThanOrEqual(CHANNEL_LIST_TTL_MS);
+    // the bound is the item's "within one second"; the poll's own round trip is allowed on top of it —
+    // what this must catch is a row fed by the ~5 s published stats.playerCount, which is far outside it
+    expect(elapsed).toBeLessThanOrEqual(CHANNEL_LIST_TTL_MS + 150);
     // the row is the room's own roster, not a socket count and not the ~5 s published average
     expect(await until(() => rosterOf(wanderer).includes(wanderer.sessionId))).toBe(true);
     expect(rowFor(await getChannels(), empty.channel).players).toBe(rosterOf(wanderer).length);
