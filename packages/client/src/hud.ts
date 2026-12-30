@@ -20,7 +20,7 @@ export interface NameplatePos {
 }
 
 export interface Hud {
-  setConnection(state: ConnectionState): void;
+  setConnection(state: ConnectionState, handle?: string): void;
   setRoster(players: RosterPlayer[]): void;
   setNameplates(players: NameplatePos[], cameraScrollX: number): void;
   setSkin(skin: 'day' | 'high-contrast'): void;
@@ -126,6 +126,7 @@ interface WireRoom {
   state?: {
     players?: {
       has(id: string): boolean;
+      get(id: string): { name: string; handle: string } | undefined;
       forEach(cb: (player: { name: string }, id: string) => void): void;
     };
   };
@@ -213,10 +214,13 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     callout.hidden = rosterCount !== 1 || calloutDismissed || connection === 'disconnected';
   }
 
-  function setConnection(state: ConnectionState): void {
+  function setConnection(state: ConnectionState, handle = ''): void {
     connection = state;
+    // only `connected` carries a name, and only the server's copy of it
+    const label =
+      state === 'connected' && handle ? `${handle} · ${PILL[state].text}` : PILL[state].text;
     pill.className = `pill ${PILL[state].cls}`;
-    pill.replaceChildren(pillDot, doc.createTextNode(PILL[state].text));
+    pill.replaceChildren(pillDot, doc.createTextNode(label));
     const down = state === 'disconnected';
     scrim.hidden = !down;
     dialog.hidden = !down;
@@ -331,6 +335,10 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
 export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
   const target = room as WireRoom;
   let joining = true;
+  let connected = false;
+  let handle = '';
+  // undefined = the pill is not showing the connected label, so the next one is written whatever it says
+  let pillHandle: string | undefined;
 
   const onStateChange = (): void => {
     const players = target.state?.players;
@@ -340,14 +348,33 @@ export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
       roster.push({ id, name: player.name, local: id === target.sessionId }),
     );
     hud.setRoster(roster);
+    // self's handle arrives with the first patch, so the pill is re-read on every state change
+    handle = players.get(target.sessionId)?.handle ?? '';
     if (joining && players.has(target.sessionId)) {
       joining = false;
-      hud.setConnection('connected');
+      connected = true;
+    }
+    // patches land ~19 Hz: the pill is rewritten only when the name on it actually changed
+    if (connected && handle !== pillHandle) {
+      pillHandle = handle;
+      hud.setConnection('connected', handle);
     }
   };
-  const onDrop = (): void => hud.setConnection('reconnecting');
-  const onReconnect = (): void => hud.setConnection('connected');
-  const onLeave = (): void => hud.setConnection('disconnected');
+  const onDrop = (): void => {
+    connected = false;
+    pillHandle = undefined;
+    hud.setConnection('reconnecting');
+  };
+  const onReconnect = (): void => {
+    connected = true;
+    pillHandle = handle;
+    hud.setConnection('connected', handle);
+  };
+  const onLeave = (): void => {
+    connected = false;
+    pillHandle = undefined;
+    hud.setConnection('disconnected');
+  };
 
   target.onStateChange(onStateChange);
   target.onDrop(onDrop);

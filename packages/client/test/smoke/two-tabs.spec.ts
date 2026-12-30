@@ -6,6 +6,7 @@ import {
   CLIMB_SPEED,
   MAIN_WORLD,
   PLAYER_H,
+  PLAYER_NAMES,
   PLAYER_W,
   REMOTE_LERP_MS,
   RUN_SPEED,
@@ -332,6 +333,131 @@ it('the production build exposes no window.__slop while the dev serve does', asy
 
   expect(prodType).toBe('undefined');
   expect(devType).toBe('object');
+}, 120_000);
+
+/** The signed-in twin of `open`: the cookie goes on the tab before it loads, so the upgrade carries it. */
+async function openSignedIn(
+  label: string,
+  url: string,
+  handle: string,
+  token: string,
+): Promise<SmokePage> {
+  const tab = await openPage(browser, label, url, DESIGNED_PROBE_401);
+  opened.push({ label, errors: tab.errors });
+  await tab.page.setCookie({ name: 'slop_session', value: token, url });
+  await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await poll(
+    () =>
+      tab.page.evaluate((h: string) => {
+        const cta = document.querySelector<HTMLButtonElement>('.dialog__foot .button--primary');
+        if (!cta || cta.textContent !== `Continue as ${h}`) return false;
+        cta.click();
+        return true;
+      }, handle),
+    (entered) => entered,
+    'the gate to offer Continue as the handle',
+  );
+  return tab;
+}
+
+/** The account behind the signed-in tab: registered on the first run, logged in on every run after. */
+async function sessionToken(base: string, handle: string): Promise<string> {
+  const body = JSON.stringify({ handle, password: 'longenough' });
+  const post = (route: string): Promise<Response> =>
+    fetch(`${base}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+  let res = await post('/auth/register');
+  if (res.status === 409) res = await post('/auth/login');
+  if (!res.ok) throw new Error(`no session for ${handle}: ${res.status}`);
+  const token = /slop_session=([^;]*)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  if (!token) throw new Error(`no slop_session in the register response for ${handle}`);
+  return token;
+}
+
+const pillText = (page: Page): Promise<string> =>
+  poll(
+    () => page.evaluate(() => document.querySelector('.pill')?.textContent ?? ''),
+    (t) => t.includes('Connected'),
+    'the pill to read Connected',
+  );
+const rows = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('.roster .roster__row')].map((r) => r.textContent ?? ''),
+  );
+const plates = (page: Page): Promise<string[]> =>
+  page.evaluate(() => [...document.querySelectorAll('.nameplate')].map((p) => p.textContent ?? ''));
+
+/** The name this tab's own roster row is drawn under — the seat the server dealt it. */
+async function ownName(tab: SmokePage): Promise<string> {
+  const [list] = await poll(
+    () => Promise.all([rows(tab.page), tab.page.evaluate(() => window.__slop!.peers())]),
+    ([drawn, peers]) => drawn.length === peers.length && drawn.length >= 2,
+    'the roster to carry every seat the wire mentions',
+  );
+  const mine = list.filter((row) => row.endsWith(' · You'));
+  expect(mine).toHaveLength(1); // exactly one row claims this tab
+  return mine[0]!.replace(' · You', '');
+}
+
+it('a signed-in tab and a guest tab read their own seats and each other', async () => {
+  const base = BASE_URL(dev.port);
+  const handle = 'twotabber';
+  const token = await sessionToken(base, handle);
+
+  const guest = await open('identity-guest', base);
+  const signed = await openSignedIn('identity-signed', base, handle, token);
+  await slopReady(guest.page);
+  await slopReady(signed.page);
+
+  // each tab has been told about the other
+  const guestId = await guest.page.evaluate(() => window.__slop!.state().id);
+  const signedId = await signed.page.evaluate(() => window.__slop!.state().id);
+  await poll(
+    () => signed.page.evaluate(() => window.__slop!.peers()),
+    (peers) => peers.includes(guestId),
+    'the signed-in tab to see the guest',
+  );
+  await poll(
+    () => guest.page.evaluate(() => window.__slop!.peers()),
+    (peers) => peers.includes(signedId),
+    'the guest tab to see the signed-in player',
+  );
+
+  // own seat: the server's answer, and nothing for a guest
+  expect(await signed.page.evaluate(() => window.__slop!.account())).toEqual({ handle });
+  expect(await guest.page.evaluate(() => window.__slop!.account())).toEqual({ handle: '' });
+  expect(await pillText(signed.page)).toBe(`${handle} · Connected`);
+  expect(await pillText(guest.page)).toBe('Connected');
+
+  // what each tab draws: its own seat under its dealt name, and the other tab under its own
+  const guestName = await ownName(guest);
+  const signedName = await ownName(signed);
+  expect(PLAYER_NAMES).toContain(guestName);
+  expect(PLAYER_NAMES).toContain(signedName);
+
+  await poll(
+    () => rows(signed.page),
+    (list) => list.includes(guestName),
+    'the signed-in tab to draw the guest by name',
+  );
+  await poll(
+    () => rows(guest.page),
+    (list) => list.includes(signedName),
+    'the guest tab to draw the signed-in player by name',
+  );
+  await poll(
+    () => plates(signed.page),
+    (list) => list.includes(guestName) && list.includes(`You · ${signedName}`),
+    'the signed-in tab to plate both seats',
+  );
+  await poll(
+    () => plates(guest.page),
+    (list) => list.includes(signedName) && list.includes(`You · ${guestName}`),
+    'the guest tab to plate both seats',
+  );
 }, 120_000);
 
 it('no page in this file logged a single page or console error', () => {

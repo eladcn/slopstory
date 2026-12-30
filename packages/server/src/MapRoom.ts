@@ -1,4 +1,4 @@
-import { type Client, type StepContext, Room } from '@colyseus/core';
+import { type AuthContext, type Client, type StepContext, Room } from '@colyseus/core';
 import {
   MAIN_WORLD,
   MAX_PLAYERS,
@@ -19,6 +19,7 @@ import {
   type PlayerSim,
 } from '@slopstory/shared';
 import { MapState, Monster, MoveInputSchema, Player, TickStats } from './state';
+import { handleFromCookie } from './auth/routes';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
 
@@ -60,6 +61,15 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     this.setFixedTimestep((ctx) => this.tick(ctx), 1000 / TICK_MS);
   }
 
+  /** A cookie we cannot read is a cookie problem, not a refusal — core drops a falsy answer as one. */
+  onAuth(_client: Client, _options: unknown, context: AuthContext): { handle: string } {
+    try {
+      return { handle: handleFromCookie(context.headers.get('cookie')) ?? '' };
+    } catch {
+      return { handle: '' };
+    }
+  }
+
   onJoin(client: Client): void {
     // the cap is a game rule, so the rejection is ours to read; nothing is created for a rejected join
     if (this.state.players.size >= MAX_PLAYERS) throw new Error('Map is full');
@@ -91,6 +101,8 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.onGround = true;
     player.anim = 'idle';
     player.name = PLAYER_NAMES[this.state.players.size % PLAYER_NAMES.length]!;
+    // the one write of an identity the server read off the session; the input frame carries no name
+    player.handle = (client.auth as { handle?: string } | undefined)?.handle ?? '';
     this.state.players.set(client.sessionId, player);
   }
 

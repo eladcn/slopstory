@@ -105,6 +105,32 @@ async function join(): Promise<Room> {
   return room;
 }
 
+/** The join a signed-in browser makes: `options.headers` ride the matchmake request and the upgrade. */
+async function joinWithCookie(cookie: string): Promise<Room> {
+  const room = await new Client(BASE_URL(server.port), { headers: { cookie } }).joinOrCreate('map');
+  joined.push(room);
+  return room;
+}
+
+const PASSWORD = 'longenough';
+
+/** One account, registered on the first run and logged in on every run after it. */
+async function sessionToken(handle: string): Promise<string> {
+  const body = JSON.stringify({ handle, password: PASSWORD });
+  const post = (route: string): Promise<Response> =>
+    fetch(`${BASE_URL(server.port)}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+  let res = await post('/auth/register');
+  if (res.status === 409) res = await post('/auth/login');
+  if (!res.ok) throw new Error(`no session for ${handle}: ${res.status}`);
+  const token = /slop_session=([^;]*)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
+  if (!token) throw new Error(`register handed back no session cookie for ${handle}`);
+  return token;
+}
+
 // The room never disposes, so every test hands its seats back: names are dealt in join order.
 async function leave(...rooms: Room[]): Promise<void> {
   await Promise.allSettled(rooms.map((room) => room.leave(true)));
@@ -474,6 +500,44 @@ describe('game HUD', () => {
     hud.destroy();
     other.hud.destroy();
   });
+
+  it('the pill says who is in the seat: `<handle> · Connected` signed in, `Connected` as a guest', async () => {
+    const handle = 'pillholder';
+    const signedIn = await joinWithCookie(`slop_session=${await sessionToken(handle)}`);
+    const own = mount();
+    const unwireOwn = wireRoom(own.hud, signedIn);
+
+    // both states, two real joins: nothing here edits state by hand
+    const guest = await join();
+    const other = mount();
+    const unwireOther = wireRoom(other.hud, guest);
+
+    await until(
+      'the signed-in pill to carry the handle',
+      () => pill(own.root) === `${handle} · Connected`,
+    );
+    expect(pillClass(own.root)).toBe('pill pill--ok');
+    await until('the guest pill to stay as it is dealt', () => pill(other.root) === 'Connected');
+    expect(pillClass(other.root)).toBe('pill pill--ok');
+
+    // the handle is the only thing that changed: the guest keeps its dealt name on every surface
+    const dealt = raw(guest, guest.sessionId)!.name;
+    expect(PLAYER_NAMES).toContain(dealt);
+    expect(text(other.root.querySelector('.hud-me .roster__row'))).toBe(dealt);
+    expect(rosterRows(other.root).map(text)).toContain(`${dealt} · You`);
+
+    // and the signed-in tab reads its own name the same way, handle only in the pill
+    await until('both seats in the signed-in roster', () => rosterRows(own.root).length === 2);
+    expect(rosterRows(own.root).map(text)).toContain(
+      `${raw(signedIn, signedIn.sessionId)!.name} · You`,
+    );
+
+    unwireOwn();
+    unwireOther();
+    own.hud.destroy();
+    other.hud.destroy();
+    await leave(signedIn, guest);
+  }, 30_000);
 });
 
 async function joinPair(): Promise<{ a: Room; b: Room }> {
