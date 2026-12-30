@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en" data-skin="day">
+<head>
+<meta charset="utf-8">
+<title>SlopStory — the sound HUD (PRD #99 step 1, 1280 wide)</title>
+<link rel="stylesheet" href="../system/tokens.css">
+<style>
+  /* Mock page furniture: the state headings and the gaps between stages. Not the system. */
+  /* No page padding: a stage is exactly 1280 CSS px and the 1280-wide screenshot
+   * must show all 40 tiles of it. Headings are indented instead. */
+  body { padding: var(--space-8) 0; }
+  h1 { font-size: var(--text-xl); margin: 0 0 var(--space-2) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  h2 { font-size: var(--text-md); margin: var(--space-16) 0 var(--space-4) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--accent-gold); }
+  p.note { color: var(--text-muted); font-size: var(--text-sm); max-width: 96ch; margin: 0 0 var(--space-4) var(--space-8); }
+  code { font-size: var(--text-sm); color: var(--text-secondary); }
+
+  /* Screen layout. The step-1 and step-2 anchors are copied verbatim from
+   * design/hud/hud.html and design/combat/combat.html so the chrome can be diffed
+   * against them; the only new one is .hud-sound, which sits under the connection
+   * pill in the same top-right column. Every offset is a spacing token. */
+  .hud-anchor { position: absolute; z-index: 5; }
+  .hud-map { top: var(--space-4); left: var(--space-4); }
+  .hud-right { top: var(--space-4); right: var(--space-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); }
+  .hud-target { top: var(--space-4); left: 50%; transform: translateX(-50%); }
+  .hud-controls { bottom: var(--space-4); left: var(--space-4); }
+  .hud-me { bottom: var(--space-4); right: var(--space-4); }
+  .hud-announce { top: calc(var(--space-8) * 3); left: 50%; transform: translateX(-50%); z-index: 6; }
+  .hud-map__name { font-size: var(--text-md); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .hud-map__sub { font-size: var(--text-2xs); color: var(--text-muted); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  .roster { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-1); }
+  .roster__row { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .roster__swatch { width: var(--space-3); height: var(--space-3); border: var(--border-1) solid var(--border-ink); }
+  .roster__row--you { color: var(--nameplate-local); }
+  .controls-list { display: flex; flex-direction: column; gap: var(--space-1); }
+  .controls-list li { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary); letter-spacing: var(--tracking-label); text-transform: uppercase; list-style: none; }
+  .controls-list ul { margin: 0; padding: 0; }
+
+  /* Status strip and engaged-mob chip, copied verbatim from design/combat/combat.html
+   * (they are mock-local there too; see README, System changes). */
+  .status { display: flex; flex-direction: column; gap: var(--space-2); min-width: 288px; }
+  .status__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); }
+  .status__level { font-size: var(--text-md); color: var(--accent-gold); letter-spacing: var(--tracking-label); }
+  .status__row { display: flex; align-items: center; gap: var(--space-2); }
+  .status__label { font-size: var(--text-2xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--text-muted); min-width: 56px; }
+  .status .meter { flex: 1; }
+  .target { display: flex; flex-direction: column; gap: var(--space-1); min-width: 208px; }
+  .target__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); }
+  .target__name { font-size: var(--text-sm); color: var(--mob-accent); letter-spacing: var(--tracking-label); }
+  .target__hp { font-size: var(--text-sm); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+
+  .cloud { position: absolute; background: var(--world-cloud); opacity: 0.55; }
+  .hill { position: absolute; left: 0; right: 0; background: var(--world-hill-near); border-top: var(--border-1) solid var(--border-ink); }
+
+  /* One state on its own: the page becomes exactly the stage, 1280 x 704. */
+  body.single { padding: 0; }
+  body.single h1, body.single p.note, body.single h2 { display: none; }
+  body.single section.state { margin: 0; }
+</style>
+</head>
+<body>
+
+<h1>SlopStory — the sound HUD</h1>
+<p class="note">PRD #99's whole interface: three states of one element in the top-right column, and one new row in the controls hint. Sound on is <em>nothing at all</em>; a player's own silence is a worded pill; the browser's silence is a worded button. Every value is a token from <code>../system/tokens.css</code>. The world block is the same stand-in as <code>design/hud/hud.html</code> and <code>design/combat/combat.html</code> — placeholder avatars and the bare name tags that ship today, so the chrome can be diffed against both. Desktop only; phones are out of scope.</p>
+
+<section class="state" id="state-playing"><h2>State: sound on — the normal view (there is no sound chrome)</h2>
+<p class="note">The player's intent is <em>unmuted</em> and the browser has permitted audio, so the sound column holds nothing. Absence is the signal: a chrome element that says <em>Sound on</em> all day teaches nobody anything and costs a row of the stage. <span class="kbd">M</span> is the only control and it is listed in the hint beside <span class="kbd">H</span>.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:332px;bottom:148px" aria-hidden="true">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:288px" aria-hidden="true">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+
+<section class="state" id="state-muted"><h2>State: muted by the player — the pill says so in words</h2>
+<p class="note"><span class="kbd">M</span> pressed: the pill <em>Sound off</em> appears under the connection pill and the choice is written to <code>localStorage</code> (<code>slopstory.sound.muted</code>), so a reload comes back silent and the pill comes back too. It is <code>role="status"</code>, so a screen reader hears the word at the moment the key is pressed; it holds no focus and is not a control, because the control is the key.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:332px;bottom:148px" aria-hidden="true">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:288px" aria-hidden="true">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <span class="pill pill--neutral" role="status">Sound off</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+
+<section class="state" id="state-blocked"><h2>State: the browser has not permitted audio — a button, not a pill</h2>
+<p class="note">A fresh tab, sound intent still <em>unmuted</em>: Chrome refuses to start audio before a gesture, so the map theme cannot play on its own and the game would otherwise be silently broken with no word about it. The difference between the two silences is carried by the <em>words</em> — <em>Sound off</em> is the player's choice, <em>Enable sound</em> is the browser's — never by colour. The first keypress or click anywhere resumes the bed automatically; this button is for the player who never finds <span class="kbd">M</span> and for anyone playing with a mouse. It is the only focus stop in this state besides the hint's own keys.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:332px;bottom:148px" aria-hidden="true">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:288px" aria-hidden="true">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <button class="pill pill--button pill--warn" type="button"><span class="pill__dot"></span>Enable sound</button>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+
+<section class="state" id="state-muted-hint-hidden"><h2>State: muted with the controls hint hidden — the pill survives <span class="kbd">H</span></h2>
+<p class="note">The two hides are independent. <span class="kbd">H</span> hides the hint (its own persisted key, <code>slopstory.hud.hint</code>); the sound pill is <em>not</em> part of the hint, so a player who hides the hint keeps the one word that explains why the game is quiet. Both persisted choices can be stacked in any order.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:332px;bottom:148px" aria-hidden="true">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:288px" aria-hidden="true">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <span class="pill pill--neutral" role="status">Sound off</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+
+<section class="state" id="state-muted-in-combat"><h2>State: muted during combat — the events still read without sound</h2>
+<p class="note">The step-2 screen with its own chrome on and the game muted. This state exists to prove one rule: <strong>every sound the ladder names has a visual twin already on this screen</strong>, so muting costs feel, never information. On this frame the level-up is the gold banner <em>and</em> its sentence, the mob's hurt is its bar and the chip's number, and the player's own state is printed as numbers on both meters — the hit float, the whited-out mob, the <em>HP · LOW</em> label and the death scrim are drawn in their own states in <code>design/combat/</code>, and every one of them stands alone without audio. Nothing new is drawn here for the sake of sound.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:500px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:512px;bottom:148px" aria-hidden="true">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:288px" aria-hidden="true">Jo</span>
+  <div class="mob" style="left:544px;bottom:96px" aria-hidden="true">
+    <div class="meter meter--sm mob__bar"><div class="meter__fill meter__fill--hp" style="width:60%"></div></div>
+  </div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-announce panel announce" role="status" aria-live="polite">
+    <div class="announce__title">Level 4</div>
+    <div class="announce__body">Max HP 60 → 72 · HP refilled</div>
+  </div>
+
+  <div class="hud-anchor hud-target panel target" role="status" aria-live="polite">
+    <div class="target__head"><span class="target__name">Bramblet</span><span class="target__hp">18 / 30</span></div>
+    <div class="meter meter--sm" aria-hidden="true"><div class="meter__fill meter__fill--hp" style="width:60%"></div></div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <span class="pill pill--neutral" role="status">Sound off</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 4</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:100%"></div><span class="meter__value">72 / 72</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:20%"></div><span class="meter__value">80 / 400</span></div></div>
+  </div>
+</div>
+
+</section>
+
+<section class="state" id="state-loading"><h2>State: joining — no sound chrome before the world exists</h2>
+<p class="note">Nothing is in the sound column while the room is still being joined: there is no audio object to speak of yet, and a button that cannot do anything is worse than no button. The roster is a skeleton exactly as <code>design/hud/hud.html</code> draws it, and the connection pill carries the state (<em>Joining</em>). The bed starts, or the button appears, when the first snapshot lands.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:332px;bottom:148px" aria-hidden="true">Pip</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--warn"><span class="pill__dot"></span>Joining</span>
+    <div class="panel" role="status" aria-busy="true" aria-live="polite" aria-label="Players in this map">
+      <span class="label visually-hidden">Loading player list</span>
+      <span class="skeleton label" style="display:block;width:88px" aria-hidden="true">&nbsp;</span>
+      <div class="roster">
+        <span class="skeleton roster__row" style="display:block;width:120px;color:transparent" aria-hidden="true">&nbsp;</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+
+</section>
+
+<section class="state" id="state-high-contrast"><h2>State: muted — high-contrast skin</h2>
+<p class="note"><code>data-skin="high-contrast"</code> on the stage root, the hint hidden, <span class="kbd">M</span> pressed. Same layout, same copy; the pill's text resolves to the skin's own <code>--text-secondary</code> on its <code>--surface-panel</code>, and the ink border carries its edge.</p>
+<div class="stage" data-skin="high-contrast">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:332px;bottom:148px" aria-hidden="true">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:288px" aria-hidden="true">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <span class="pill pill--neutral" role="status">Sound off</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel">
+    <span class="label">You</span>
+    <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip</div>
+  </div>
+</div>
+</section>
+
+<script>
+  /* Mock-only affordance, not part of the system: #state-<name> (or ?state=) shows one
+   * state on its own, at exactly the stage size, for the screenshots. */
+  const want = (location.hash.replace('#state-','') || new URLSearchParams(location.search).get('state') || '').trim();
+  if (want) {
+    document.querySelectorAll('section.state').forEach((s) => { if (s.id !== want) s.remove(); });
+    document.body.classList.add('single');
+    document.title = document.title + ' · ' + want;
+  }
+</script>
+</body>
+</html>
