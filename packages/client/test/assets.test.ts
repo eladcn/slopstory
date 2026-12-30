@@ -17,6 +17,130 @@ const ASSET_FILES = ['world.png', 'world.json', 'atlas-manifest.json'] as const;
 const HERO_FRAME = 'walk_1_pass';
 const BAND = 'pxl-fore';
 
+/**
+ * Everything the atlas ships that no code draws yet: the designer's hero actions (the avatar is
+ * still the ten boot-drawn rectangles), the bramble shrub and the four parallax bands. A frame that
+ * starts being drawn has to leave this list, and that is the point of the list.
+ */
+const ATLAS_FRAMES_NOT_YET_CONSUMED = [
+  'attack_0_windup',
+  'attack_1_swing',
+  'attack_2_hold',
+  'attack_3_recover',
+  'bramble_die',
+  'bramble_hurt',
+  'bramble_idle_0',
+  'bramble_idle_1',
+  'bramble_walk_0',
+  'bramble_walk_1',
+  'bramble_walk_2',
+  'bramble_walk_3',
+  'climb_0',
+  'climb_1',
+  'fall',
+  'hurt_0',
+  'hurt_1',
+  'idle_0',
+  'idle_1',
+  'idle_2',
+  'idle_3_blink',
+  'jump_hold',
+  'jump_rise',
+  'land',
+  'pxl-far',
+  'pxl-fore',
+  'pxl-mid',
+  'pxl-near',
+  'walk_0_contact',
+  'walk_1_pass',
+  'walk_2_contact',
+  'walk_3_pass',
+];
+
+/** The generator-owned recipes — the only atlas keys the game asks for a texture of today. */
+const ATLAS_RECIPE_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile', 'mob-slime'];
+
+interface RecipeRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  token: string;
+}
+interface RecipeSpec {
+  w: number;
+  h: number;
+  rects: RecipeRect[];
+}
+
+/**
+ * What the world must look like, transcribed from the rectangles BootScene drew before these four
+ * were baked: DRAWN (CSS) pixels — a tileSprite repeats a frame, it does not stretch it — rects in
+ * paint order, and every colour named by the `:root` token it must come from.
+ */
+function recipeSpecs(): Record<string, RecipeSpec> {
+  const ink = (x: number, y: number, w: number, h: number): RecipeRect => ({
+    x,
+    y,
+    w,
+    h,
+    token: '--border-ink',
+  });
+  const loamBehind: RecipeRect[] = [
+    { x: 0, y: 0, w: 32, h: 32, token: '--world-loam' },
+    { x: 0, y: 0, w: 32, h: 4, token: '--world-loam-light' },
+    { x: 0, y: 20, w: 32, h: 12, token: '--world-loam-dark' },
+  ];
+  const mobW = rootPx('--mob-w');
+  const mobH = rootPx('--mob-h');
+  const outline = rootPx('--avatar-outline'); // the mob's ring and underside inset both follow it
+  return {
+    'ground-cap': {
+      w: 32,
+      h: 12,
+      rects: [
+        ink(0, 0, 32, 2),
+        { x: 0, y: 2, w: 32, h: 4, token: '--world-grass-light' },
+        { x: 0, y: 6, w: 32, h: 4, token: '--world-grass' },
+        { x: 0, y: 10, w: 32, h: 2, token: '--world-grass-dark' },
+      ],
+    },
+    'loam-tile': { w: 32, h: 32, rects: loamBehind },
+    // the ladder really carries loam behind its rails, because BootScene never cleared the Graphics
+    'ladder-tile': {
+      w: 32,
+      h: 32,
+      rects: [
+        ...loamBehind,
+        ink(0, 0, 4, 32),
+        ink(28, 0, 4, 32),
+        { x: 0, y: 0, w: 32, h: 4, token: '--world-ladder-rung' },
+        { x: 0, y: 12, w: 32, h: 4, token: '--world-ladder-rung' },
+        { x: 0, y: 24, w: 32, h: 4, token: '--world-ladder-rung' },
+      ],
+    },
+    'mob-slime': {
+      w: mobW,
+      h: mobH,
+      rects: [
+        { x: 0, y: 0, w: mobW, h: mobH, token: '--mob-body' },
+        { x: outline, y: mobH - 8, w: mobW - outline * 2, h: 4, token: '--mob-body-dark' },
+        { x: 6, y: mobH - 4, w: 6, h: 2, token: '--mob-body-dark' },
+        { x: mobW - 12, y: mobH - 4, w: 6, h: 2, token: '--mob-body-dark' },
+        { x: 6, y: 4, w: 4, h: 4, token: '--mob-accent' },
+        { x: 14, y: 4, w: 4, h: 4, token: '--mob-accent' },
+        { x: 22, y: 4, w: 4, h: 4, token: '--mob-accent' },
+        { x: 6, y: 10, w: 4, h: 8, token: '--mob-eye' },
+        { x: mobW - 10, y: 10, w: 4, h: 8, token: '--mob-eye' },
+        ink(0, 0, mobW, outline),
+        ink(0, mobH - outline, mobW, outline),
+        ink(0, 0, outline, mobH),
+        ink(mobW - outline, 0, outline, mobH),
+      ],
+    },
+  };
+}
+
 interface Rect {
   x: number;
   y: number;
@@ -88,6 +212,17 @@ function rootTokens(): Map<string, string> {
     if (token !== undefined && hex !== undefined) tokens.set(token, hex);
   }
   return tokens;
+}
+
+/** A `--foo: 12px` declaration out of the same `:root` block the colours come from. */
+function rootPx(token: string): number {
+  const rootBlock = /:root\s*\{([^}]*)\}/.exec(tokensCss)?.[1];
+  const px =
+    rootBlock === undefined
+      ? undefined
+      : new RegExp(`${token}:\\s*([0-9.]+)px`).exec(rootBlock)?.[1];
+  if (px === undefined) throw new Error(`tokens.css :root has no ${token} in px`);
+  return Number(px);
 }
 
 function rgb(hex: string): [number, number, number] {
@@ -276,10 +411,60 @@ describe('the world atlas', () => {
     const designed = [
       ...[...frameByName.keys()],
       ...design.layers.map((layer) => layer.key),
+      ...ATLAS_RECIPE_KEYS,
     ].sort();
     expect([...keys].sort()).toEqual(designed);
     expect(designed.filter((key) => !(key in layout.frames))).toEqual([]);
     expect(keys.filter((key) => !designed.includes(key))).toEqual([]);
+  });
+
+  it('draws nothing out of the atlas but the four recipes, and ships every other frame unused', () => {
+    const layout = JSON.parse(
+      readAsset(committedDir, 'world.json').toString('utf8'),
+    ) as AtlasLayout;
+    const keys = Object.keys(layout.frames);
+    expect(keys.filter((key) => !ATLAS_RECIPE_KEYS.includes(key)).sort()).toEqual(
+      [...ATLAS_FRAMES_NOT_YET_CONSUMED].sort(),
+    );
+    expect(ATLAS_FRAMES_NOT_YET_CONSUMED.filter((key) => !keys.includes(key))).toEqual([]);
+    expect(ATLAS_RECIPE_KEYS.filter((key) => !keys.includes(key))).toEqual([]);
+  });
+
+  it('paints each recipe from the token its rect names, at the size the game draws it', () => {
+    const layout = JSON.parse(
+      readAsset(committedDir, 'world.json').toString('utf8'),
+    ) as AtlasLayout;
+    const decoded = decodePng(readAsset(committedDir, 'world.png'));
+    const tokens = rootTokens();
+    for (const [key, spec] of Object.entries(recipeSpecs())) {
+      const cell = layout.frames[key]?.frame;
+      expect(cell, `${key} is not in the atlas`).toBeDefined();
+      if (cell === undefined) continue;
+      expect({ w: cell.w, h: cell.h }, `${key} is not baked at drawn size`).toEqual({
+        w: spec.w,
+        h: spec.h,
+      });
+      expect(
+        cell.x >= 0 &&
+          cell.y >= 0 &&
+          cell.x + cell.w <= decoded.width &&
+          cell.y + cell.h <= decoded.height,
+        `${key} lies outside the atlas`,
+      ).toBe(true);
+      const grid: (Pixel | null)[][] = Array.from({ length: spec.h }, () =>
+        Array<Pixel | null>(spec.w).fill(null),
+      );
+      for (const rect of spec.rects) {
+        const hex = tokens.get(rect.token);
+        if (hex === undefined) throw new Error(`tokens.css has no ${rect.token}`);
+        for (let y = rect.y; y < rect.y + rect.h; y++) {
+          for (let x = rect.x; x < rect.x + rect.w; x++) grid[y]![x] = rgb(hex);
+        }
+      }
+      for (const [y, row] of grid.entries()) {
+        for (const [x, pixel] of row.entries()) compareCell(decoded, cell, x, y, pixel);
+      }
+    }
   });
 
   it('paints the hero frame and the band exactly as the design files say', () => {
@@ -319,7 +504,7 @@ describe('the world atlas', () => {
     }
   });
 
-  it('credits the generator and the frame sheet for every committed asset', () => {
+  it('credits the generator, the frame sheet and the token sheet for every committed asset', () => {
     const credits = readFileSync(path.join(repoRoot, 'CREDITS.md'), 'utf8');
     const lines = credits.split('\n');
     for (const file of ASSET_FILES) {
@@ -327,6 +512,8 @@ describe('the world atlas', () => {
       expect(line, `CREDITS.md never names ${file}`).toBeDefined();
       expect(line).toContain('packages/client/tools/generate-assets.ts');
       expect(line).toContain('design/world/frames.json');
+      // criterion 7: the four recipes come from the token sheet, so the credit has to say so
+      expect(line).toContain('design/system/tokens.css');
     }
   });
 });

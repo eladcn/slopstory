@@ -182,6 +182,47 @@ const MARKUP = `
 
 let dialogSeq = 0;
 
+/** The mock's screen-local styles, injected once per document by either entry point. */
+function ensureSheet(doc: Document): void {
+  if (doc.getElementById('slop-hud-style')) return;
+  const style = doc.createElement('style');
+  style.id = 'slop-hud-style';
+  style.textContent = SHEET;
+  doc.head.append(style);
+}
+
+/**
+ * The art never arrived, so there is no map to draw. The same scrim + `alertdialog` pair the
+ * lost-connection state uses, carrying only the art copy; `BootScene` reports through here.
+ */
+export function reportArtFailure(root: HTMLElement): void {
+  const doc = root.ownerDocument;
+  ensureSheet(doc);
+  root.classList.add('stage');
+
+  const scrim = doc.createElement('div');
+  scrim.className = 'scrim';
+
+  const dialog = doc.createElement('div');
+  dialog.className = 'hud-anchor hud-callout panel hud-dialog';
+  const titleId = `slop-art-${++dialogSeq}-title`;
+  const title = doc.createElement('div');
+  title.className = 'hud-map__name';
+  title.id = titleId;
+  title.style.color = 'var(--state-danger)';
+  title.textContent = 'Art failed to load';
+  const button = doc.createElement('button');
+  button.className = 'button button--primary';
+  button.type = 'button';
+  button.textContent = 'Reload';
+  button.addEventListener('click', () => doc.defaultView?.location.reload());
+  dialog.setAttribute('role', 'alertdialog');
+  dialog.setAttribute('aria-labelledby', titleId);
+  dialog.append(title, button);
+
+  root.append(scrim, dialog);
+}
+
 /** The room surface wireRoom needs, so this module stays free of Phaser and of the SDK at runtime. */
 interface WireRoom {
   sessionId: string;
@@ -208,12 +249,7 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   const win = doc.defaultView;
   root.classList.add('stage');
 
-  if (!doc.getElementById('slop-hud-style')) {
-    const style = doc.createElement('style');
-    style.id = 'slop-hud-style';
-    style.textContent = SHEET;
-    doc.head.append(style);
-  }
+  ensureSheet(doc);
 
   const tpl = doc.createElement('template');
   tpl.innerHTML = MARKUP;

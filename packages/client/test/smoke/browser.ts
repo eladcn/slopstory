@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import puppeteer, { type Browser, type Page } from 'puppeteer-core';
+import puppeteer, { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
 
 /**
  * Where a Chromium lives, in the order we trust it: the Workspace sandbox exports
@@ -56,6 +56,9 @@ export async function openPage(
   label: string,
   url: string,
   expected?: RegExp,
+  // a case that wants a request to never arrive (the committed atlas, say) aborts it here, before the
+  // navigation, which is the only point interception can be armed
+  intercept?: (request: HTTPRequest) => void,
 ): Promise<SmokePage> {
   const ctx = await browser.createBrowserContext();
   const page = await ctx.newPage();
@@ -68,6 +71,10 @@ export async function openPage(
     if (expected?.test(`${msg.text()} ${msg.location().url ?? ''}`)) return;
     errors.push(`${label}: console: ${msg.text()}`);
   });
+  if (intercept) {
+    await page.setRequestInterception(true);
+    page.on('request', intercept);
+  }
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   return { page, errors };
 }

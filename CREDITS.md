@@ -1,19 +1,24 @@
 # Credits
 
-There are no third-party art or audio assets in this project. Every visual — the ground tiles, the
-ladders and the player avatars — is generated in code by the team at boot
-(`packages/client/src/scenes/BootScene.ts`, drawing the colours declared in
-`design/system/tokens.css`), and the world's frames by a build step into the committed files below.
-Art that does ship arrives as committed files, each listed below with its source, author and licence.
+There are no third-party art or audio assets in this project. Every visual is generated in code by
+the team: the player avatars are still drawn at boot (`packages/client/src/scenes/BootScene.ts`,
+drawing the colours declared in `design/system/tokens.css`), and everything else the world shows —
+its tiles, its ladder rungs and the mob — arrives as committed files, listed below with its source,
+author and licence.
 
 Font and engine credits: Phaser (MIT), Colyseus (MIT), Vite (MIT), Express (MIT).
 
-The committed atlas files are baked by `packages/client/tools/generate-assets.ts` out of
-`design/world/frames.json` (colour codes from `design/world/sprites.css`, values from
-`design/system/tokens.css`). Author: this team. Licence: MIT. No third-party licence needed. A
+The committed atlas files are baked by `packages/client/tools/generate-assets.ts` out of two kinds of
+source. The designed frames come from `design/world/frames.json` (colour codes read from
+`design/world/sprites.css`, values from `design/system/tokens.css`). The four world textures
+`ground-cap`, `loam-tile`, `ladder-tile` and `mob-slime` are generator-owned recipes: their rects are
+written in the generator and every colour is still a `design/system/tokens.css` `:root` token, so
+`design/world/frames.json` names none of them. Those four cells bake at drawn (CSS) pixel size —
+a tile repeats at its own size and the mob's height feeds the seat maths — while every designed frame
+bakes at source-pixel size. Author: this team. Licence: MIT. No third-party licence needed. A
 licensed art pack that replaces a frame gains its own source, author and licence in the PR that adds
 it.
 
-- `packages/client/public/assets/world.png` — the atlas, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json`.
-- `packages/client/public/assets/world.json` — where each frame sits in the atlas, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json`.
-- `packages/client/public/assets/atlas-manifest.json` — the art files the atlas was baked from, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json`.
+- `packages/client/public/assets/world.png` — the atlas, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json` (the designed frames) and `design/system/tokens.css` (the four world recipes).
+- `packages/client/public/assets/world.json` — where each frame sits in the atlas, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json` (the designed frames) and `design/system/tokens.css` (the four world recipes).
+- `packages/client/public/assets/atlas-manifest.json` — the art files the atlas was baked from, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json` (the designed frames) and `design/system/tokens.css` (the four world recipes).

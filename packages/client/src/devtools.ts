@@ -33,6 +33,13 @@ interface DevtoolPose {
   bottom: number;
 }
 
+/** Where one texture's bytes come from: a region of the committed atlas, or a canvas drawn at boot. */
+export interface DevtoolTexture {
+  source: 'atlas' | 'canvas' | 'missing';
+  w: number;
+  h: number;
+}
+
 declare global {
   interface Window {
     __slop?: {
@@ -44,6 +51,7 @@ declare global {
       monsters: () => DevtoolMonster[];
       pose: (id: string) => DevtoolPose | undefined;
       tags: () => string[];
+      textures: () => Record<string, DevtoolTexture>;
       input: (moveX: number, jump: boolean, down?: boolean, up?: boolean, attack?: boolean) => void;
       stop: () => void;
     };
@@ -55,6 +63,7 @@ export function installDevtools(
   prediction: Prediction,
   readPose: (id: string) => DevtoolPose | undefined,
   tags: () => string[],
+  readTextures: () => Record<string, DevtoolTexture>,
 ): void {
   window.__slop = {
     // drawn local position + the server's raw x, so prediction and authority are comparable from the console
@@ -104,6 +113,8 @@ export function installDevtools(
     },
     // the scene's own display list answers, so a tag the sweep never destroyed is still reported here
     tags,
+    // atlas region or boot-drawn rectangle — the only way a test can tell the two apart from outside
+    textures: readTextures,
     // the optional args stage `down`, `up` and `attack` too — the only way the browser tools press a key
     input: (moveX, jump, down = false, up = false, attack = false) =>
       prediction.setExternalInput(sanitizeInput({ moveX, jump, down, up, attack })),
