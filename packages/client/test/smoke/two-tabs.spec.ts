@@ -1548,6 +1548,14 @@ it('the world is drawn out of the committed atlas and only the ten poses are sti
   for (const key of POSE_KEYS) {
     expect(textures[key]?.source, `${key} is not a rectangle drawn at boot`).toBe('canvas');
   }
+  // exactly the ten, not merely at least them: an eleventh boot-drawn world rectangle is the defect
+  expect(
+    Object.entries(textures)
+      .filter(([, seen]) => seen.source === 'canvas')
+      .map(([key]) => key)
+      .sort(),
+    'the boot-drawn set is not exactly the ten poses',
+  ).toEqual([...POSE_KEYS].sort());
   expect(
     Object.entries(textures).filter(([, seen]) => seen.source === 'missing'),
     'a texture the game names has no pixels behind it',
