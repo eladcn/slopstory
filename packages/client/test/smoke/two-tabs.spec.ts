@@ -10,6 +10,7 @@ import {
   ATTACK_COOLDOWN_MS,
   ATTACK_DAMAGE,
   CLIMB_SPEED,
+  ENGAGED_MOB_MS,
   MAIN_WORLD,
   MONSTER_KINDS,
   MONSTER_RESPAWN_MS,
@@ -1357,6 +1358,88 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
   );
   expect(reborn.bars[0]!.text, 'the bar that came back is still numberless').toBe('');
   expect(reborn.bars[0]!.width, 'it came back whole, so its bar came back whole').toBe('100%');
+
+  // 4c. the chip's own clock, on a mob that never dies: a confirmed hit raises the chip and silence is
+  // what takes it down. Every other chip this case sees comes down through the kill, so the stale path —
+  // a live mob wearing a chip nobody hits any more — is driven only here. The real clock is run rather
+  // than faked: the scene compares performance.now() inside its update step, and this is the one surface
+  // on which that step actually turns.
+  const raisedIn = async (label: string, page: Page): Promise<Furniture> =>
+    poll(
+      () => furnitureIn(page),
+      (f) => f.chips.length === 1 && f.chips[0]!.name === KIND.name && f.bars.length === 1,
+      `${label} to show the chip and the bar for the live ${mobId}`,
+    );
+
+  fighter.presses = 0;
+  const hpBefore = (await mobIn(a.page, mobId))!.hp;
+  await pressOnce(fighter, hpBefore);
+  await release(a.page);
+  const hit1 = (await poll(
+    () => mobIn(a.page, mobId),
+    (m) => m !== undefined && m.hp < hpBefore,
+    `${mobId} to take the chip-raising hit`,
+  ))!;
+  await raisedIn('A', a.page);
+  await raisedIn('B', b.page);
+
+  // Get clear of it while the clock runs: standing on a live mob costs a touch every HURT_INVULN_MS, and
+  // this phase is about a chip going stale, not about whether the seat survives standing in a blade. The
+  // margin is what the mob cannot close at PATROL_SPEED inside the expiry window it is walked away over.
+  const CLEAR_PX = 240;
+  await poll(
+    async () => {
+      const [s, mob] = await Promise.all([state(a.page), mobIn(a.page, mobId)]);
+      const gap = mob === undefined ? CLEAR_PX : Math.abs(s.serverX - mob.x);
+      if (gap < CLEAR_PX) await hold(a.page, [mob!.x < s.serverX ? 1 : -1, false, false, false]);
+      return { gap, dead: s.anim === 'dead' };
+    },
+    (v) => v.gap >= CLEAR_PX || v.dead,
+    `the attacker to walk ${CLEAR_PX}px clear of the live ${mobId}`,
+    30_000,
+  );
+  await release(a.page);
+
+  // The clock runs out on its own: the mob never leaves the wire, only the swings stop. The bar staying up
+  // while the chip goes is the point — a stale chip is not a departed mob.
+  const stale = await poll(
+    async () => ({
+      a: await furnitureIn(a.page),
+      b: await furnitureIn(b.page),
+      mobA: await mobIn(a.page, mobId),
+      mobB: await mobIn(b.page, mobId),
+    }),
+    (v) => v.a.chips.length === 0 && v.b.chips.length === 0,
+    `the chip to go stale on the live ${mobId} in both tabs`,
+    ENGAGED_MOB_MS + 15_000,
+  );
+  for (const [label, f, mob] of [
+    ['A', stale.a, stale.mobA],
+    ['B', stale.b, stale.mobB],
+  ] as const) {
+    expect(
+      f.chips,
+      `${label} still shows the chip for ${mobId}: nothing has hit it since hp ${hit1.hp}, more than ` +
+        `ENGAGED_MOB_MS=${ENGAGED_MOB_MS} ago, and it is alive — silence is what takes the chip down`,
+    ).toHaveLength(0);
+    expect(
+      f.bars,
+      `${label} dropped the bar with the chip: the mob never left the wire, so only the chip went stale`,
+    ).toHaveLength(1);
+    expect(f.bars[0]!.text, `${label}'s bar is still numberless`).toBe('');
+    expect(f.bars[0]!.width, `${label}'s bar still denominates the hit it took`).toBe('60%');
+    expect(
+      mob,
+      `${label} lost the mob the chip expired on — it was supposed to stay alive`,
+    ).toBeDefined();
+    expect(mob!.hp, `${label}: this phase touched the mob exactly once, at hp ${hpBefore}`).toBe(
+      hit1.hp,
+    );
+  }
+  console.log(
+    `[kill-and-respawn] the live ${mobId} kept its bar and lost its chip ${ENGAGED_MOB_MS}ms after its ` +
+      `last confirmed hit (hp ${hpBefore} → ${hit1.hp}, both tabs)`,
+  );
 
   // 5. killable again — a delete is enough proof, no second respawn is waited for
   fighter.presses = 0;
