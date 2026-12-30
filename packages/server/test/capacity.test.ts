@@ -1,4 +1,10 @@
-import { MAX_PLAYERS, TICK_MS, TICK_P95_BUDGET_MS, TICK_STATS_WINDOW } from '@slopstory/shared';
+import {
+  MAX_CHANNELS,
+  MAX_PLAYERS,
+  TICK_MS,
+  TICK_P95_BUDGET_MS,
+  TICK_STATS_WINDOW,
+} from '@slopstory/shared';
 import { Client, MatchMakeError } from '@colyseus/sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { driveWalkers, readStats, statsFor, type Crowd, type Walker } from '../src/bench';
@@ -58,6 +64,11 @@ let crowd: Crowd;
 
 beforeAll(async () => {
   server = await startTestServer();
+  // an idle second channel beside the crowd: the budget is claimed for a full channel, not a lone room
+  const idle = await new Client(BASE_URL(server.port)).joinOrCreate('map', {
+    channel: MAX_CHANNELS,
+  });
+  await idle.leave(true);
   crowd = await driveWalkers(server.port, MAX_PLAYERS, WALK_MS);
 }, 120_000);
 
