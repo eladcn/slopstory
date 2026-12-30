@@ -578,6 +578,31 @@ canvas,
 .pill--warn { color: var(--state-warning); }
 .pill--bad { color: var(--state-danger); }
 
+/* neutral: a state that is neither good nor bad and must never read as either.
+ * First used by design/sound/ for "Sound off" -- a player's own silence is not a
+ * fault, so it takes no green, no amber and no red. --text-secondary is 8.1:1 on the
+ * panel and 6.7:1 over the scrim on sky (measured, design/sound/README.md). */
+.pill--neutral { color: var(--text-secondary); }
+
+/* The pill as an operable thing: a real <button>, so it is reachable by Tab and
+ * draws the system focus ring, which a <span> can never do. Buttons do not inherit
+ * font, cursor or box by default -- this says so, and adds the one state a control
+ * owes: 3:1 of edge against whatever it sits on (WCAG 1.4.11).
+ * First used by design/sound/ for "Enable sound". */
+.pill--button {
+  font-family: inherit;
+  color: var(--text-primary);
+  cursor: pointer;
+  box-shadow: var(--elevation-raised);
+}
+.pill--button:hover { color: var(--accent-gold); background: var(--surface-panel); }
+/* A state modifier colours the DOT of a control, not its word: a button whose label
+ * changes colour with its state reads as a verdict rather than an action. Without this
+ * line .pill--button's color wins the cascade, .pill__dot inherits it through
+ * currentColor, and "Enable sound" is drawn indistinguishable from a neutral chip.
+ * Extend one line per state if another operable pill ever exists. */
+.pill--button.pill--warn .pill__dot { background: var(--state-warning); }
+
 /* ---- kbd: key chips in the controls hint ---- */
 .kbd {
   display: inline-block;

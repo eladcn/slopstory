@@ -114,9 +114,10 @@
   <div class="cell"><span class="pill pill--ok"><span class="pill__dot"></span>Connected</span><div class="label">ok</div></div>
   <div class="cell"><span class="pill pill--warn"><span class="pill__dot"></span>Reconnecting</span><div class="label">warning</div></div>
   <div class="cell"><span class="pill pill--bad"><span class="pill__dot"></span>Disconnected</span><div class="label">danger</div></div>
-  <div class="cell"><span class="pill" style="color:var(--text-secondary)"><span class="pill__dot" style="background:var(--text-secondary)"></span>Players 2/8</span><div class="label">neutral</div></div>
+  <div class="cell"><button class="pill pill--button" type="button"><span class="pill__dot"></span>Enable sound</button><div class="label">button (operable)</div></div>
+  <div class="cell"><span class="pill pill--neutral">Sound off</span><div class="label">neutral — neither good nor bad</div></div>
 </div>
-<p class="note">Colour is never the only signal: the words differ ("Reconnecting" vs "Disconnected") and the dot appears beside them.</p>
+<p class="note">Colour is never the only signal: the words differ ("Reconnecting" vs "Disconnected") and the dot appears beside them. <code>.pill--neutral</code> exists for a state that must not read as a fault or a success — the sound pill from <code>design/sound/</code> says <em>Sound off</em> in <code>--text-secondary</code>, because the player chose it. <code>.pill--button</code> is the same box as a real <code>&lt;button&gt;</code>: the one pill state a player can operate (the browser has not permitted audio) gets a focus ring and a 3:1 edge, which a <code>&lt;span&gt;</code> can never have.</p>
 
 <h2>8. Meters (first used by <code>design/combat/</code> — not shown on the step-1 HUD)</h2>
 <div class="row">
