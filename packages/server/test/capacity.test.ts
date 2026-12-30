@@ -96,6 +96,22 @@ describe('tick capacity', () => {
     expect(second.p95Ms).toBeLessThanOrEqual(TICK_P95_BUDGET_MS);
   }, 120_000);
 
+  it('gives every one of the 64 walkers a name no other walker holds', () => {
+    const observer = crowd.walkers[0]!;
+    const names: string[] = [];
+    (
+      observer.state as { players?: { forEach(cb: (player: { name: string }) => void): void } }
+    ).players?.forEach((player) => names.push(player.name));
+    const distinct = new Set(names).size;
+    console.log(
+      `[capacity] ${names.length} wire names — ${distinct} distinct (e.g. '${names[0]}' for ${observer.sessionId})`,
+    );
+
+    expect(names).toHaveLength(MAX_PLAYERS); // the crowd's own state, nothing joined for this assertion
+    expect(names.every((name) => name.length > 0)).toBe(true);
+    expect(distinct).toBe(MAX_PLAYERS);
+  });
+
   // criterion 4 read behaviourally: MAX_PLAYERS joins all succeeded (the crowd above), and one more is
   // refused — every count in this file comes off the imported constant, never a literal.
   it("rejects the 65th with the room's own 'Map is full' and leaves nothing behind", async () => {

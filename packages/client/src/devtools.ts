@@ -43,6 +43,7 @@ declare global {
       account: () => { handle: string };
       monsters: () => DevtoolMonster[];
       pose: (id: string) => DevtoolPose | undefined;
+      tags: () => string[];
       input: (moveX: number, jump: boolean, down?: boolean, up?: boolean, attack?: boolean) => void;
       stop: () => void;
     };
@@ -53,6 +54,7 @@ export function installDevtools(
   room: Room,
   prediction: Prediction,
   readPose: (id: string) => DevtoolPose | undefined,
+  tags: () => string[],
 ): void {
   window.__slop = {
     // drawn local position + the server's raw x, so prediction and authority are comparable from the console
@@ -100,6 +102,8 @@ export function installDevtools(
       });
       return out;
     },
+    // the scene's own display list answers, so a tag the sweep never destroyed is still reported here
+    tags,
     // the optional args stage `down`, `up` and `attack` too — the only way the browser tools press a key
     input: (moveX, jump, down = false, up = false, attack = false) =>
       prediction.setExternalInput(sanitizeInput({ moveX, jump, down, up, attack })),

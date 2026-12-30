@@ -1,5 +1,5 @@
 import { type Room } from '@colyseus/sdk';
-import { MAX_PLAYERS, PLAYER_W, VIEWPORT_H, expToNext } from '@slopstory/shared';
+import { MAX_PLAYERS, expToNext } from '@slopstory/shared';
 
 // Structure, classes and copy come from design/hud/hud.html, and the bottom-right strip from
 // design/combat/combat.html; every value is a token from design/system/tokens.css.
@@ -10,14 +10,6 @@ export interface RosterPlayer {
   id: string;
   name: string;
   local: boolean;
-}
-
-export interface NameplatePos {
-  id: string;
-  name: string;
-  local: boolean;
-  worldX: number;
-  worldY: number;
 }
 
 /** The player's own progression numbers — only ever written from a server state change. */
@@ -31,7 +23,6 @@ export interface SelfStats {
 export interface Hud {
   setConnection(state: ConnectionState, handle?: string): void;
   setRoster(players: RosterPlayer[]): void;
-  setNameplates(players: NameplatePos[], cameraScrollX: number): void;
   updateSelf(self: SelfStats): void;
   setSkin(skin: 'day' | 'high-contrast'): void;
   setOnReconnect(cb: () => void): void;
@@ -39,7 +30,6 @@ export interface Hud {
 }
 
 const HINT_STORAGE_KEY = 'slopstory.hud.hint';
-const NAMEPLATE_LIFT = 8; // .nameplate sits 8px above the avatar's head, as in the mock
 // whoever authors damage owns the real low-HP rule; the strip only renders the state the server
 // sends, and the word changes with the hue so the fill is never the only signal (WCAG 1.4.1).
 const HP_LOW_FRACTION = 0.25;
@@ -68,8 +58,8 @@ const SHEET = `
   .status__label--low { color: var(--meter-hp-low); }
   .status .meter { flex: 1; }
   /* The mock anchors this --space-12 from the bottom; the camera keeps the local avatar screen-centred, so a
-   * bottom-anchored panel would sit on the avatar and its nameplate — the one body the player looks for.
-   * Cleared by body + nameplate + a gap, each a token. */
+   * bottom-anchored panel would sit on the avatar and the canvas name tag drawn over it — the one body the
+   * player looks for. Cleared by body + tag + a gap, each a token. */
   .hud-callout {
     bottom: calc(var(--avatar-h) + var(--space-16) + var(--space-12));
     left: 50%;
@@ -236,7 +226,6 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   let calloutDismissed = false;
   let hintHidden = false;
   let onReconnect: (() => void) | undefined;
-  const plates = new Map<string, HTMLElement>();
 
   try {
     hintHidden = win?.localStorage.getItem(HINT_STORAGE_KEY) === 'hidden';
@@ -333,28 +322,6 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     renderMeter(expRow, 'meter__fill--xp', self.exp, expToNext(self.level));
   }
 
-  function setNameplates(players: NameplatePos[], cameraScrollX: number): void {
-    const live = new Set<string>();
-    for (const player of players) {
-      live.add(player.id);
-      let el = plates.get(player.id);
-      if (!el) {
-        el = doc.createElement('span');
-        plates.set(player.id, el);
-        root.append(el);
-      }
-      el.className = player.local ? 'nameplate nameplate--local' : 'nameplate nameplate--remote';
-      el.textContent = player.local ? `You · ${player.name}` : player.name;
-      el.style.left = `${player.worldX + PLAYER_W / 2 - cameraScrollX}px`;
-      el.style.bottom = `${VIEWPORT_H - player.worldY + NAMEPLATE_LIFT}px`;
-    }
-    for (const [id, el] of plates) {
-      if (live.has(id)) continue;
-      el.remove();
-      plates.delete(id);
-    }
-  }
-
   function setSkin(skin: 'day' | 'high-contrast'): void {
     root.dataset.skin = skin;
   }
@@ -398,7 +365,6 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   return {
     setConnection,
     setRoster,
-    setNameplates,
     updateSelf,
     setSkin,
     setOnReconnect(cb: () => void): void {
@@ -407,8 +373,6 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     destroy(): void {
       doc.removeEventListener('keydown', onKeydown);
       contrast?.removeEventListener?.('change', onContrast);
-      for (const el of plates.values()) el.remove();
-      plates.clear();
       for (const el of added) el.remove();
     },
   };

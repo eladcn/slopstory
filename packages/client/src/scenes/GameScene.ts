@@ -1,7 +1,8 @@
 import { type Room, Client } from '@colyseus/sdk';
 import { GROUND_CAP_H, MAIN_WORLD, PLAYER_H, PLAYER_W, type MoveInput } from '@slopstory/shared';
 import Phaser from 'phaser';
-import { createHud, type Hud, type NameplatePos, wireRoom } from '../hud';
+import { createHud, type Hud, wireRoom } from '../hud';
+import { tagLook, tagSeat, type TagLook } from '../nametag';
 import { installDevtools } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
 
@@ -25,8 +26,14 @@ interface NetMonster {
   hp: number;
 }
 
+/** A body and its name tag are one entry: the sweep that drops a departed player drops both. */
+interface Avatar {
+  sprite: Phaser.GameObjects.Sprite;
+  tag: Phaser.GameObjects.Text;
+}
+
 export class GameScene extends Phaser.Scene {
-  private sprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private sprites = new Map<string, Avatar>();
   private mobSprites = new Map<string, Phaser.GameObjects.Sprite>();
   private room?: Room;
   private prediction?: Prediction;
@@ -37,12 +44,15 @@ export class GameScene extends Phaser.Scene {
   private client = new Client();
   private unwire?: () => void;
   private frozen = false;
+  private tagLooks!: { local: TagLook; remote: TagLook };
 
   constructor() {
     super('game');
   }
 
   async create(): Promise<void> {
+    // read once the document is up, like BootScene reads its colours
+    this.tagLooks = { local: tagLook(true), remote: tagLook(false) };
     // ladders under platforms, so a platform cap hides the rung that meets it
     for (const l of MAIN_WORLD.ladders)
       this.add.tileSprite(l.x + l.w / 2, l.y + l.h / 2, l.w, l.h, 'ladder-tile');
@@ -76,7 +86,10 @@ export class GameScene extends Phaser.Scene {
 
   private attachRoom(room: Room): void {
     this.unwire?.();
-    for (const sprite of this.sprites.values()) sprite.destroy();
+    for (const avatar of this.sprites.values()) {
+      avatar.sprite.destroy();
+      avatar.tag.destroy();
+    }
     this.sprites.clear();
     for (const sprite of this.mobSprites.values()) sprite.destroy();
     this.mobSprites.clear();
@@ -95,15 +108,25 @@ export class GameScene extends Phaser.Scene {
     });
 
     if (import.meta.env.DEV)
-      installDevtools(room, prediction, (id) => {
-        const sprite = this.sprites.get(id);
-        if (!sprite) return undefined;
-        return {
-          rotation: sprite.rotation,
-          texture: sprite.texture.key,
-          bottom: sprite.getBounds().bottom,
-        };
-      });
+      installDevtools(
+        room,
+        prediction,
+        (id) => {
+          const avatar = this.sprites.get(id);
+          if (!avatar) return undefined;
+          const sprite = avatar.sprite;
+          return {
+            rotation: sprite.rotation,
+            texture: sprite.texture.key,
+            bottom: sprite.getBounds().bottom,
+          };
+        },
+        // the read goes to the display list rather than `sprites`, so a tag the sweep drops is still seen
+        () =>
+          this.children.list
+            .filter((obj): obj is Phaser.GameObjects.Text => obj instanceof Phaser.GameObjects.Text)
+            .map((tag) => String(tag.text)),
+      );
   }
 
   private async reconnect(): Promise<void> {
@@ -165,7 +188,6 @@ export class GameScene extends Phaser.Scene {
     if (!players) return;
 
     const live = new Set<string>();
-    const plates: NameplatePos[] = [];
     players.forEach((player: NetPlayer, key: string) => {
       live.add(key);
       const local = key === room.sessionId;
@@ -184,25 +206,40 @@ export class GameScene extends Phaser.Scene {
       // rotating takes the box's height off the vertical, so the centre drops by half the difference:
       // the lying body's underside stays on the same baseline the standing feet occupied
       const centerY = deadPose ? pos.y + PLAYER_H - PLAYER_W / 2 : pos.y + PLAYER_H / 2;
-      let sprite = this.sprites.get(key);
-      if (!sprite) {
-        sprite = this.add.sprite(pos.x + PLAYER_W / 2, centerY, texture);
-        this.sprites.set(key, sprite);
+      const look = local ? this.tagLooks.local : this.tagLooks.remote;
+      // the tag reads the same state entry as the body: the server's name, never a local guess or the sessionId
+      const seat = tagSeat(player.name, pos.x, pos.y, look.gap);
+      let avatar = this.sprites.get(key);
+      if (!avatar) {
+        const sprite = this.add.sprite(seat.x, centerY, texture);
+        const tag = this.add
+          .text(seat.x, seat.y, seat.text, {
+            fontFamily: look.fontFamily,
+            fontSize: look.fontSize,
+            color: look.color,
+          })
+          .setOrigin(0.5, 1)
+          .setDepth(1) // above every body: the crowd never buries a name
+          .setStroke(look.strokeColor, look.strokeThickness)
+          .setShadow(look.shadowOffset, look.shadowOffset, look.shadowColor, 0); // a hard ink offset, never a blur (tokens.css "shape")
+        avatar = { sprite, tag };
+        this.sprites.set(key, avatar);
         if (local) this.cameras.main.startFollow(sprite, true);
       }
-      sprite.setPosition(pos.x + PLAYER_W / 2, centerY);
-      sprite.setTexture(texture);
-      sprite.setRotation(deadPose ? Math.PI / 2 : 0);
-      sprite.setFlipX(facing < 0);
-      plates.push({ id: key, name: player.name, local, worldX: pos.x, worldY: pos.y });
+      avatar.sprite.setPosition(seat.x, centerY);
+      avatar.sprite.setTexture(texture);
+      avatar.sprite.setRotation(deadPose ? Math.PI / 2 : 0);
+      avatar.sprite.setFlipX(facing < 0);
+      avatar.tag.setPosition(seat.x, seat.y);
+      avatar.tag.setText(seat.text);
       // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it
       if (local) this.hud.updateSelf(player);
     });
-    this.hud.setNameplates(plates, this.cameras.main.scrollX);
 
-    for (const [key, sprite] of this.sprites) {
+    for (const [key, avatar] of this.sprites) {
       if (live.has(key)) continue;
-      sprite.destroy();
+      avatar.sprite.destroy();
+      avatar.tag.destroy();
       this.sprites.delete(key);
     }
 
