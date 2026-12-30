@@ -25,6 +25,8 @@ export const ATTACK_ACTIVE_MS = 180; // how long a swing's hitbox is live — ju
 export const ATTACK_COOLDOWN_MS = 400; // dead time after a swing: a held attack key buys one hit, never a drain
 export const MONSTER_RESPAWN_MS = 8000; // how long a killed mob stays off the map before it walks its patrol again
 export const ENGAGED_MOB_MS = 3000; // a mob keeps the engaged-mob chip until this long after its last confirmed hit
+// .announce has no CSS animation to end on, so this clock is the only thing that lets the banner go; the design leaves the duration to tuning and 3000 ms is its ceiling
+export const ANNOUNCE_LIFETIME_MS = 3000;
 
 // progression: the server owns these four numbers, the HUD only prints them (design/combat/)
 export const HP_BASE = 60; // HP at level 1

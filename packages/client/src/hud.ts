@@ -1,5 +1,5 @@
 import { type Room } from '@colyseus/sdk';
-import { MAX_PLAYERS, VIEWPORT_H, expToNext } from '@slopstory/shared';
+import { ANNOUNCE_LIFETIME_MS, MAX_PLAYERS, VIEWPORT_H, expToNext } from '@slopstory/shared';
 
 // Structure, classes and copy come from design/hud/hud.html, and the bottom-right strip from
 // design/combat/combat.html; every value is a token from design/system/tokens.css.
@@ -52,6 +52,8 @@ export interface Hud {
     worldY: number,
     cameraScrollX: number,
   ): void;
+  /** The centred level-up banner: the numbers are the caller's, read off the wire, and it holds no control. */
+  announceLevelUp(banner: { level: number; fromMaxHp: number; toMaxHp: number }): void;
   setSkin(skin: 'day' | 'high-contrast'): void;
   setOnReconnect(cb: () => void): void;
   destroy(): void;
@@ -114,6 +116,9 @@ const SHEET = `
   .target__name { font-size: var(--text-sm); color: var(--mob-accent); letter-spacing: var(--tracking-label); }
   .target__hp { font-size: var(--text-sm); color: var(--text-primary); letter-spacing: var(--tracking-label); }
   .hud-dialog { text-align: center; min-width: calc(var(--tile) * 12); }
+  /* The level-up banner, whose anchoring is copied from design/combat/combat.html's <style>: centred above
+   * the chip, and above it in z too — the one thing worth interrupting for while the fight goes on. */
+  .hud-announce { top: calc(var(--space-8) * 3); left: 50%; transform: translateX(-50%); z-index: 6; }
   .scrim { position: absolute; inset: 0; background: var(--surface-scrim); z-index: 4; }
 `;
 
@@ -406,6 +411,8 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   const floats = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
   let chip: HTMLElement | undefined;
   let chipKey: string | undefined; // undefined until a mob is engaged, so the live region speaks once per change
+  let announce: HTMLElement | undefined; // the mock has one banner, so a second level-up re-raises this node
+  let announceTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
    * The one world→stage conversion in this file, in the shape the deleted `setNameplates` used: x comes off
@@ -504,6 +511,36 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     root.append(el);
   }
 
+  /**
+   * The level-up banner of design/combat/combat.html's #state-level-up, built from the numbers the wire
+   * sent: it dismisses on `ANNOUNCE_LIFETIME_MS` because `.announce` carries no CSS animation to hang an
+   * animationend on, and it is never focused and holds no control — the player is mid-fight.
+   */
+  function announceLevelUp(banner: { level: number; fromMaxHp: number; toMaxHp: number }): void {
+    if (!announce) {
+      const box = doc.createElement('div');
+      box.className = 'hud-anchor hud-announce panel announce';
+      box.setAttribute('role', 'status');
+      box.setAttribute('aria-live', 'polite');
+      const title = doc.createElement('div');
+      title.className = 'announce__title';
+      const body = doc.createElement('div');
+      body.className = 'announce__body';
+      announce = box;
+      box.append(title, body);
+      root.append(box);
+    }
+    announce.querySelector<HTMLElement>('.announce__title')!.textContent = `Level ${banner.level}`;
+    announce.querySelector<HTMLElement>('.announce__body')!.textContent =
+      `Max HP ${banner.fromMaxHp} → ${banner.toMaxHp} · HP refilled`;
+    if (announceTimer !== undefined) clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => {
+      announceTimer = undefined;
+      announce?.remove();
+      announce = undefined;
+    }, ANNOUNCE_LIFETIME_MS);
+  }
+
   function setSkin(skin: 'day' | 'high-contrast'): void {
     root.dataset.skin = skin;
   }
@@ -551,6 +588,7 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     setMobBars,
     setEngagedMob,
     spawnFloat,
+    announceLevelUp,
     setSkin,
     setOnReconnect(cb: () => void): void {
       onReconnect = cb;
@@ -568,6 +606,10 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
       chip?.remove();
       chip = undefined;
       chipKey = undefined;
+      if (announceTimer !== undefined) clearTimeout(announceTimer);
+      announceTimer = undefined;
+      announce?.remove();
+      announce = undefined;
       for (const el of added) el.remove();
     },
   };

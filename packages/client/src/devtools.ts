@@ -18,11 +18,14 @@ interface DevtoolMonster {
   hp: number;
 }
 
-interface SelfNumbers {
+interface PeerNumbers {
   level: number;
   exp: number;
   hp: number;
   maxHp: number;
+}
+
+interface SelfNumbers extends PeerNumbers {
   dead: boolean;
 }
 
@@ -45,6 +48,7 @@ declare global {
     __slop?: {
       state: () => SelfState;
       self: () => SelfNumbers | undefined;
+      progress: (id: string) => PeerNumbers | undefined;
       remote: (id: string) => { x: number; y: number } | undefined;
       peers: () => string[];
       account: () => { handle: string };
@@ -85,7 +89,7 @@ export function installDevtools(
     self: () => {
       // the wire carries anim, not dead: the anim is the one death signal the schema allows
       const entry = room.state?.players?.get(room.sessionId) as
-        { level: number; exp: number; hp: number; maxHp: number; anim: string } | undefined;
+        (PeerNumbers & { anim: string }) | undefined;
       return entry
         ? {
             level: entry.level,
@@ -94,6 +98,13 @@ export function installDevtools(
             maxHp: entry.maxHp,
             dead: entry.anim === 'dead',
           }
+        : undefined;
+    },
+    // any seat's numbers, so a tab that only watched can still read the one the server just levelled up
+    progress: (id: string) => {
+      const entry = room.state?.players?.get(id) as PeerNumbers | undefined;
+      return entry
+        ? { level: entry.level, exp: entry.exp, hp: entry.hp, maxHp: entry.maxHp }
         : undefined;
     },
     // ids the client has been told about, self included — the two-tab check needs a peer id to read

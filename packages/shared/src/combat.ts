@@ -139,21 +139,28 @@ export function startSwing(p: PlayerSim, attack: boolean): void {
   p.hitThisSwing = new Set<string>();
 }
 
+/** One mob this swing damaged: `killed` is true only on the call that dealt the killing blow. */
+export interface Hit {
+  id: string;
+  killed: boolean;
+}
+
 /**
  * The room's hit resolution for one tick of one swing: the hitbox stays put while the active window
  * runs, and `hitThisSwing` is what makes a mob overlapped for the whole window worth exactly one hit.
- * Returns the ids it actually took damage this tick.
+ * Returns one entry per mob that took damage this tick, carrying `applyDamage`'s killing-blow flag so
+ * the room can pay the EXP to the one body that felled it. The award itself is the room's: this module
+ * is pure and shared with the client's prediction, so it knows nothing of the schema.
  */
-export function resolveHits(p: PlayerSim, monsters: Iterable<MonsterSim>): string[] {
-  const landed: string[] = [];
+export function resolveHits(p: PlayerSim, monsters: Iterable<MonsterSim>): Hit[] {
+  const landed: Hit[] = [];
   if (p.attackLeftMs <= 0) return landed;
   const box = attackHitbox(p);
   const hit = p.hitThisSwing;
   for (const m of monsters) {
     if (m.dead || hit.has(m.id) || !overlaps(box, bodyRect(m))) continue;
     hit.add(m.id);
-    applyDamage(m, ATTACK_DAMAGE);
-    landed.push(m.id);
+    landed.push({ id: m.id, killed: applyDamage(m, ATTACK_DAMAGE) });
   }
   return landed;
 }

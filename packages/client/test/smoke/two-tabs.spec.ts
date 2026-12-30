@@ -3,14 +3,19 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ANNOUNCE_LIFETIME_MS,
   ATTACK_ACTIVE_MS,
   attackHitbox,
   bodyRect,
   overlaps,
+  applyExp,
   ATTACK_COOLDOWN_MS,
   ATTACK_DAMAGE,
   CLIMB_SPEED,
   ENGAGED_MOB_MS,
+  expToNext,
+  HP_BASE,
+  HP_PER_LEVEL,
   MAIN_WORLD,
   MONSTER_KINDS,
   MONSTER_RESPAWN_MS,
@@ -610,6 +615,11 @@ const PRESS_BUDGET = 6;
 const RESPAWN_WAIT_MS = 20_000;
 /** One second of authored patrol, written out so a PATROL_SPEED of 0 cannot move the goalposts under the test. */
 const PATROL_MIN_TRAVEL_PX = 60;
+/** How far a float may sit from the seat the bar wore and still be on that body: between the two DOM samples
+ * the mob ambles at PATROL_SPEED, the camera chases a body that runs at RUN_SPEED, and its follow lerp
+ * trails that body by about ten frames at either end of the gap. */
+const seatDriftBound = (dtMs: number): number =>
+  ((PATROL_SPEED + RUN_SPEED) * dtMs) / 1000 + (2 * RUN_SPEED * 10 * TICK_MS) / 1000;
 
 const monstersIn = (page: Page): Promise<SlopMonster[]> =>
   page.evaluate(() => window.__slop!.monsters());
@@ -635,11 +645,18 @@ interface ChipDom {
 interface FloatDom {
   cls: string;
   text: string;
+  left: number;
+  bottom: number;
+}
+interface AnnounceDom {
+  title: string;
+  body: string;
 }
 interface Furniture {
   bars: BarDom[];
   chips: ChipDom[];
   floats: FloatDom[];
+  announcements: AnnounceDom[];
   /** every `.target__hp` on the page, wherever it was left: a chip is removed, so this is 0 or 1 */
   numbers: number;
 }
@@ -659,6 +676,12 @@ const furnitureIn = (page: Page): Promise<Furniture> =>
     floats: [...document.querySelectorAll('.float')].map((el) => ({
       cls: el.className,
       text: el.textContent ?? '',
+      left: Number.parseFloat((el as HTMLElement).style.left),
+      bottom: Number.parseFloat((el as HTMLElement).style.bottom),
+    })),
+    announcements: [...document.querySelectorAll('.hud-announce')].map((el) => ({
+      title: el.querySelector('.announce__title')?.textContent ?? '',
+      body: el.querySelector('.announce__body')?.textContent ?? '',
     })),
     numbers: document.querySelectorAll('.target__hp').length,
   }));
@@ -678,28 +701,38 @@ async function watchFurniture<T>(
   run: () => Promise<T>,
 ): Promise<{
   out: T;
-  floats: (FloatDom & { label: string })[];
+  floats: (FloatDom & { label: string; at: number })[];
   chips: (ChipDom & { label: string })[];
+  announcements: (AnnounceDom & { label: string })[];
 }> {
-  const floats: (FloatDom & { label: string })[] = [];
+  const floats: (FloatDom & { label: string; at: number })[] = [];
   const chips: (ChipDom & { label: string })[] = [];
+  const announcements: (AnnounceDom & { label: string })[] = [];
   let done = false;
   const watch = (async (): Promise<void> => {
     while (!done) {
       for (const tab of tabs) {
         const seen = await furnitureIn(tab.page);
+        const at = Date.now();
         for (const f of seen.floats)
           if (!floats.some((s) => s.label === tab.label && s.cls === f.cls && s.text === f.text))
-            floats.push({ ...f, label: tab.label });
+            floats.push({ ...f, label: tab.label, at });
         for (const c of seen.chips)
           if (!chips.some((s) => s.label === tab.label && s.name === c.name && s.hp === c.hp))
             chips.push({ ...c, label: tab.label });
+        for (const a of seen.announcements)
+          if (
+            !announcements.some(
+              (s) => s.label === tab.label && s.title === a.title && s.body === a.body,
+            )
+          )
+            announcements.push({ ...a, label: tab.label });
       }
       await wait(60);
     }
   })();
   try {
-    return { out: await run(), floats, chips };
+    return { out: await run(), floats, chips, announcements };
   } finally {
     done = true;
     await watch;
@@ -1052,6 +1085,9 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
     90_000,
   );
   const mobId = (await monstersIn(a.page))[0]!.id;
+  // the seat starts unpaid, so every number the kill moves below is the room's own award
+  const unpaid = (await a.page.evaluate(() => window.__slop!.self()))!;
+  expect([unpaid.level, unpaid.exp, unpaid.maxHp]).toEqual([1, 0, HP_BASE]);
   const fighter: Attacker = {
     page: a.page,
     witness: b.page,
@@ -1170,7 +1206,13 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
       { label: 'A', page: a.page },
       { label: 'B', page: b.page },
     ],
-    () => fellIt(fighter),
+    async () => {
+      const steps = await fellIt(fighter);
+      // the scene raises what the killing patch brought on the frame *after* the patch, so the watchers are
+      // put down a beat past the delete rather than on it
+      await wait(1600);
+      return steps;
+    },
   );
   const hpSteps = kill.out;
   // At least the number of blows the damage allows, and no more than the budget (spent: the walk gives up).
@@ -1241,6 +1283,103 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
     ).toHaveLength(0);
     expect(cleared.numbers, `no .target__hp is left anywhere on ${tab.label}`).toBe(0);
   }
+
+  // 2d. the kill paid the body that landed it: the EXP, the level it buys and the float marking the patch it
+  // died on, all in the tab that swung and none of it in the tab that only watched. Every number is a shared
+  // constant's answer for one kind's exp — nothing here is typed from the mock.
+  const owed = applyExp(
+    { level: unpaid.level, exp: unpaid.exp, maxHp: unpaid.maxHp, hp: unpaid.hp },
+    KIND.exp,
+  );
+  expect(
+    owed.level,
+    `one ${KIND.name} kill was meant to cross the first threshold (expToNext(1)=${expToNext(1)}, ` +
+      `${KIND.name} exp=${KIND.exp})`,
+  ).toBe(unpaid.level + 1);
+
+  const paid = (await a.page.evaluate(() => window.__slop!.self()))!;
+  expect([paid.level, paid.exp]).toEqual([owed.level, owed.exp]);
+  expect(paid.maxHp, 'the level bought HP_PER_LEVEL of max HP').toBe(HP_BASE + HP_PER_LEVEL);
+  // the touch pass runs after the award and copies sim.hp onto the wire every tick, so a refill never taken
+  // onto the sim reads back here as the hp this seat carried into the kill. A body that died on the same
+  // swing is stood up whole by the respawn path instead, so it is exempt here.
+  if (!paid.dead)
+    expect(paid.hp, 'the level-up refilled the hitter and the touch pass left it whole').toBe(
+      paid.maxHp,
+    );
+
+  // the same three numbers reach the tab that only watched, off its own state, within a second
+  const killerId = (await state(a.page)).id;
+  await poll(
+    () => b.page.evaluate((id: string) => window.__slop!.progress(id), killerId),
+    (seen) =>
+      seen !== undefined &&
+      seen.level === owed.level &&
+      seen.exp === owed.exp &&
+      seen.maxHp === owed.maxHp &&
+      (paid.dead || seen.hp === owed.maxHp),
+    'the witness tab to read the hitter levelled up off its own state',
+    1000,
+  );
+
+  const expFloats = kill.floats.filter((f) => f.cls === 'float float--exp');
+  const paidFloat = expFloats.find((f) => f.label === 'A' && f.text === `+${KIND.exp} EXP`);
+  expect(
+    paidFloat,
+    `the killer's tab never floated the EXP it was paid (${JSON.stringify(kill.floats)})`,
+  ).toBeDefined();
+  expect(
+    expFloats.filter((f) => f.label === 'B'),
+    `the witness tab floated EXP it was never paid (${JSON.stringify(kill.floats)})`,
+  ).toHaveLength(0);
+
+  // it rose off the same over-body seat the bar wore: the last swing this tab floated is that seat, at the
+  // same height on the same grounded body, so its bottom is the same number and its left can only have
+  // drifted by what the mob and the camera could travel between the two sightings
+  const seats = damage.filter((f) => f.label === 'A' && f.at <= paidFloat!.at);
+  const anchor = (seats.length ? seats : damage.filter((f) => f.label === 'A')).reduce((last, f) =>
+    f.at > last.at ? f : last,
+  );
+  const drift = seatDriftBound(Math.max(paidFloat!.at - anchor.at, 0));
+  expect(
+    paidFloat!.bottom,
+    'the EXP float sits at the same height over the body the bar sat on',
+  ).toBeCloseTo(anchor.bottom, 0);
+  expect(paidFloat!.left, 'the EXP float is on the stage, not in a corner').toBeGreaterThanOrEqual(
+    0,
+  );
+  expect(
+    paidFloat!.left,
+    'the EXP float is on the stage, not off its right edge',
+  ).toBeLessThanOrEqual(VIEWPORT_W);
+  expect(
+    Math.abs(paidFloat!.left - anchor.left),
+    `the EXP float sat ${Math.abs(paidFloat!.left - anchor.left).toFixed(1)}px from the swing float at ` +
+      `left ${anchor.left.toFixed(1)}, ${paidFloat!.at - anchor.at}ms apart (bound ${drift.toFixed(1)})`,
+  ).toBeLessThanOrEqual(drift);
+
+  const banners = kill.announcements.filter((x) => x.label === 'A');
+  expect(
+    banners.length,
+    `the killer's tab never raised the level-up banner (${JSON.stringify(kill.announcements)})`,
+  ).toBeGreaterThan(0);
+  for (const banner of banners) {
+    expect(banner.title).toBe(`Level ${owed.level}`);
+    expect(banner.body).toBe(`Max HP ${unpaid.maxHp} → ${owed.maxHp} · HP refilled`);
+  }
+  expect(
+    kill.announcements.filter((x) => x.label === 'B'),
+    `the tab that watched the kill announced something it did not earn (${JSON.stringify(kill.announcements)})`,
+  ).toHaveLength(0);
+
+  // and it goes away on its own: `.announce` has no CSS animation, so this clock is the only thing that
+  // ever takes the banner down
+  await poll(
+    () => a.page.evaluate(() => document.querySelectorAll('.hud-announce').length),
+    (up) => up === 0,
+    `the level-up banner to dismiss itself (ANNOUNCE_LIFETIME_MS=${ANNOUNCE_LIFETIME_MS})`,
+    ANNOUNCE_LIFETIME_MS + 3000,
+  );
 
   // 3. mid-death: swing at the patch it died on and nothing answers. A swing's pose lives ATTACK_ACTIVE_MS
   // of *simulated* time, which a starved headless tab drains inside one frame's catch-up burst — too short

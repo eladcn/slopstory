@@ -7,8 +7,10 @@ import {
   RESPAWN_MS,
   TICK_MS,
   TICK_STATS_WINDOW,
+  applyExp,
   applyTouch,
   baseMaxHp,
+  kindOfMonsterId,
   pickPlayerName,
   playerAnim,
   respawnMonster,
@@ -168,10 +170,27 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       // the press edge is read off the last step's key, which the step below overwrites
       startSwing(sim, input.attack);
       stepPlayer(sim, input, MAIN_WORLD, ctx.dt);
-      resolveHits(sim, this.monsters.values());
+      const hits = resolveHits(sim, this.monsters.values());
 
       const player = this.state.players.get(sessionId);
       if (!player) continue;
+      // the one EXP award in the room, in the hitter's own loop: `killed` is true on exactly one body's
+      // call per mob, so two players on one mob pay once, to the last hitter
+      for (const hit of hits) {
+        if (!hit.killed) continue;
+        const kind = MONSTER_KINDS[kindOfMonsterId(hit.id)];
+        if (!kind) continue;
+        const next = applyExp(
+          { level: player.level, exp: player.exp, maxHp: player.maxHp, hp: sim.hp },
+          kind.exp,
+        );
+        player.level = next.level;
+        player.exp = next.exp;
+        player.maxHp = next.maxHp;
+        // the sim owns hp and the touch pass below copies it onto the wire after this, so the refill has
+        // to be taken there — and never for a body that died, which the respawn path already makes whole
+        if (!sim.dead) sim.hp = next.hp;
+      }
       player.x = sim.x;
       player.y = sim.y;
       player.vx = sim.vx;

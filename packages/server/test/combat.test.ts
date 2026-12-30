@@ -2,11 +2,14 @@ import {
   ATTACK_ACTIVE_MS,
   ATTACK_COOLDOWN_MS,
   ATTACK_DAMAGE,
+  HP_BASE,
+  HP_PER_LEVEL,
   MONSTER_KINDS,
   MONSTER_RESPAWN_MS,
   PATROL_SPEED,
   PLAYER_W,
   TICK_MS,
+  expToNext,
   kindOfMonsterId,
 } from '@slopstory/shared';
 import { Client, type Room } from '@colyseus/sdk';
@@ -43,6 +46,15 @@ interface SelfState {
   facing: number;
 }
 
+/** The four numbers the room owns for one seat, plus the anim that is the wire's only death signal. */
+interface SeatProgress {
+  level: number;
+  exp: number;
+  hp: number;
+  maxHp: number;
+  anim: string;
+}
+
 interface WireInput {
   moveX: number;
   jump: boolean;
@@ -65,6 +77,17 @@ const selfOf = (room: Room): SelfState | undefined =>
   (
     room.state as { players?: { get(id: string): SelfState | undefined } } | undefined
   )?.players?.get(room.sessionId);
+
+/** Any seat's progression numbers, as one tab's decoded state reports them. Copied out: the schema entry
+ * is live and mutates under you, and an award read before it landed would otherwise read after it. */
+const progressOf = (room: Room, sessionId: string): SeatProgress | undefined => {
+  const entry = (
+    room.state as { players?: { get(id: string): SeatProgress | undefined } } | undefined
+  )?.players?.get(sessionId);
+  return entry
+    ? { level: entry.level, exp: entry.exp, hp: entry.hp, maxHp: entry.maxHp, anim: entry.anim }
+    : undefined;
+};
 
 /** Gap, in pixels, between the attacker's leading body edge and the near edge of the mob. */
 function gapAhead(p: SelfState, m: WireMonster): { toRight: boolean; gap: number } {
@@ -196,15 +219,19 @@ describe('combat over the wire', () => {
     await leave(attacker.room, other);
   }, 60_000);
 
-  it("a client's claimed hp and claimed kill change nothing about the mob", async () => {
+  it("a client's claimed hp, claimed kill and claimed level change nothing about the mob or the seat", async () => {
     const other = await joinReady();
     const claimer = await joinReady();
     const before = mobOf(other, mobId)!.hp;
+    const seat = progressOf(claimer, claimer.sessionId)!;
+    expect([seat.level, seat.exp, seat.maxHp]).toEqual([1, 0, HP_BASE]); // read before any claim, to be worth reading after
 
     // there is no handler for these; the SDK's own answer to an unhandled type is to drop the sender
     try {
       claimer.send('damage', { id: mobId, hp: 0 });
       claimer.send('kill', { id: mobId });
+      claimer.send('exp', { amount: 9_999 });
+      claimer.send('level', { level: 99, exp: 9_999, maxHp: 9_999 });
     } catch {
       // the sender is gone — nothing it said could have reached the simulation
     }
@@ -214,13 +241,14 @@ describe('combat over the wire', () => {
     expect(after?.hp).toBe(before); // exactly where it was — no hp the client claimed moved it
     expect(after).toBeDefined(); // and the mob is still on the map, still alive
 
+    const claimed = progressOf(claimer, claimer.sessionId)!;
+    expect([claimed.level, claimed.exp, claimed.maxHp]).toEqual([1, 0, HP_BASE]); // no client buys a level
+
     await leave(other, claimer);
   }, 60_000);
 
-  it('the killing swing deletes the mob from both tabs, and it walks its patrol again after MONSTER_RESPAWN_MS', async () => {
-    const attacker = await joinFighter();
-    const other = await joinReady();
-
+  /** Press until the mob is gone from the witness tab's wire — the room's own shape of a kill. */
+  async function fellIt(attacker: Fighter, other: Room): Promise<void> {
     for (;;) {
       const mob = mobOf(other, mobId);
       if (!mob) break; // deleted: the killing swing has landed
@@ -235,12 +263,54 @@ describe('combat over the wire', () => {
         3000,
       );
     }
+  }
+
+  it('the killing swing deletes the mob from both tabs, pays the hitter, and it walks its patrol again after MONSTER_RESPAWN_MS', async () => {
+    const attacker = await joinFighter();
+    const other = await joinReady();
+    const kind = MONSTER_KINDS[kindOfMonsterId(mobId)]!;
+    const fresh = progressOf(attacker.room, attacker.room.sessionId)!; // a seat that has never been paid
+    expect([fresh.level, fresh.exp, fresh.maxHp]).toEqual([1, 0, HP_BASE]);
+
+    await fellIt(attacker, other);
 
     await until(
       'the mob to leave both tabs',
       () => !monstersOf(other)?.has(mobId) && !monstersOf(attacker.room)?.has(mobId),
       1000,
     );
+
+    // the kill paid the one body whose swing ended the mob: one Bramblet's EXP, and the level it buys
+    const paid = progressOf(attacker.room, attacker.room.sessionId)!;
+    expect(paid.level, 'one Bramblet crosses the threshold from a fresh seat').toBe(
+      fresh.level + 1,
+    );
+    expect(paid.exp, 'the award was exactly one Bramblet, less the threshold it crossed').toBe(
+      fresh.exp + kind.exp - expToNext(fresh.level),
+    );
+    expect(paid.maxHp).toBe(HP_BASE + HP_PER_LEVEL);
+    // a body that died on the same swing is stood up whole by the respawn path instead, so it is exempt here
+    if (paid.anim !== 'dead')
+      expect(paid.hp, 'the level-up refilled the hitter and the touch pass left it whole').toBe(
+        paid.maxHp,
+      );
+
+    // and the same three numbers reach a tab that only watched, off its own state, inside a second
+    await until(
+      'the second tab to read the hitter levelled up',
+      () => {
+        const peer = progressOf(other, attacker.room.sessionId);
+        return (
+          peer !== undefined &&
+          peer.level === paid.level &&
+          peer.maxHp === paid.maxHp &&
+          (peer.anim === 'dead' || peer.hp === peer.maxHp)
+        );
+      },
+      1000,
+    );
+    const watched = progressOf(other, attacker.room.sessionId)!;
+    expect([watched.level, watched.exp, watched.maxHp]).toEqual([paid.level, paid.exp, paid.maxHp]);
 
     const killedAt = Date.now();
     await until(
@@ -250,7 +320,6 @@ describe('combat over the wire', () => {
     );
     const tookMs = Date.now() - killedAt;
 
-    const kind = MONSTER_KINDS[kindOfMonsterId(mobId)]!;
     const reborn = mobOf(other, mobId)!;
     const justSpawned = (PATROL_SPEED * 3 * TICK_MS) / 1000; // no more than three ticks of ambling since the respawn
     expect(reborn.hp).toBe(kind.hp); // back at full hp, not at the 0 it died on
@@ -259,6 +328,21 @@ describe('combat over the wire', () => {
     expect(Math.abs(tookMs - MONSTER_RESPAWN_MS)).toBeLessThan(1000); // the tick clock is the respawn clock; this one starts when the delete reaches the tab
     console.log(`[combat] dead for ${tookMs}ms, back at x=${reborn.x} hp=${reborn.hp}`);
 
+    // a second kill is a second award, never a repeat of the first: this one is short of the next threshold
+    await fellIt(attacker, other);
+    await until(
+      'the second kill to clear both tabs',
+      () => !monstersOf(other)?.has(mobId) && !monstersOf(attacker.room)?.has(mobId),
+      1000,
+    );
+    const again = progressOf(attacker.room, attacker.room.sessionId)!;
+    expect(again.exp, 'the second Bramblet paid exactly its own EXP').toBe(paid.exp + kind.exp);
+    expect(again.level, 'and bought no level it had not been paid for').toBe(paid.level);
+    console.log(
+      `[combat] kill paid exp ${fresh.exp}->${paid.exp} level ${fresh.level}->${paid.level} ` +
+        `maxHp ${fresh.maxHp}->${paid.maxHp}; second kill paid to exp ${again.exp}`,
+    );
+
     await leave(attacker.room, other);
-  }, 120_000);
+  }, 240_000);
 });
