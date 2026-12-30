@@ -60,6 +60,7 @@ export const MapState = schema(
     players: t.map(Player),
     monsters: t.map(Monster),
     stats: t.ref(TickStats),
+    channel: t.number(),
   },
   'MapState',
 );

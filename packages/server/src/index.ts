@@ -1,11 +1,12 @@
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Server } from '@colyseus/core';
+import { Server, matchMaker } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import express from 'express';
 import { PING_INTERVAL_MS, PING_MAX_RETRIES } from '@slopstory/shared';
 import { MapRoom } from './MapRoom';
+import { createChannelsRouter } from './channels';
 import { getStore } from './auth/store';
 import { createAuthRouter, createCharacterRouter } from './auth/routes';
 
@@ -37,6 +38,7 @@ const server = new Server({
     getStore();
     app.use('/auth', createAuthRouter());
     app.use('/character', createCharacterRouter());
+    app.use('/channels', createChannelsRouter());
     if (process.env.NODE_ENV === 'production') {
       app.use(express.static(clientDist));
       app.get('/', (_req, res) => res.sendFile(indexHtml));
@@ -57,7 +59,10 @@ const server = new Server({
   },
 });
 
-server.define('map', MapRoom);
+// filterBy is what makes a {channel} join match anything at all; sortBy names the metadata key VERBATIM,
+// because LocalDriver's applySort never splits on '.' — together they send a no-option join to the lowest channel.
+// No third argument of default options: handleCreateRoom merges handler options LAST and would overwrite the client's.
+server.define('map', MapRoom).filterBy(['channel']).sortBy({ channel: 1 });
 
 let failed = false;
 function fatal(err: unknown): void {
@@ -72,4 +77,8 @@ function fatal(err: unknown): void {
 }
 
 httpServer.on('error', fatal);
-server.listen(PORT).catch(fatal);
+// channel 1 exists before the first join, so a no-option join always lands on it regardless of what got made first
+server
+  .listen(PORT)
+  .then(() => matchMaker.createRoom('map', { channel: 1 }))
+  .catch(fatal);

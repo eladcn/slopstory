@@ -1,6 +1,7 @@
 import { type AuthContext, type Client, type StepContext, Room } from '@colyseus/core';
 import {
   MAIN_WORLD,
+  MAX_CHANNELS,
   MAX_PLAYERS,
   MONSTER_KINDS,
   PLAYER_NAMES,
@@ -38,6 +39,9 @@ function writeMonster(entry: Monster, m: MonsterSim): void {
 export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   autoDispose = false;
 
+  /** Which copy of the map this instance is; `channels.ts` labels its rows with it. */
+  channel = 1;
+
   inputs = this.defineInput(MoveInputSchema, { bufferMaxSize: 8 });
 
   private sims = new Map<string, TouchPlayerSim>();
@@ -46,9 +50,18 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   // keyed by a stable per-kind id (`${kind}-${index}`), so a late joiner sees the same mob, not a new one
   private monsters = new Map<string, MonsterSim>();
 
-  onCreate(): void {
+  onCreate(options: { channel?: number } = {}): void {
+    // the channel is a client's join option, so an out-of-range claim is refused rather than clamped
+    const channel = Number(options.channel ?? 1);
+    if (!Number.isInteger(channel) || channel < 1 || channel > MAX_CHANNELS)
+      throw new Error(`Unknown channel ${options.channel}`);
+
+    this.channel = channel;
     this.state = new MapState();
+    this.state.channel = channel;
     this.state.stats = new TickStats();
+    // the listing is what matchMaker.query filters on; assignable only while the room is CREATING
+    this.metadata = { world: 'main', channel };
     MAIN_WORLD.monsters.forEach((spawn, index) => {
       const id = `${spawn.kind}-${index}`;
       const kind = MONSTER_KINDS[spawn.kind];
