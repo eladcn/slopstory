@@ -43,7 +43,7 @@ and what makes it a game rather than eleven rectangles:
 | A crowd, not a demo | 13 named players + 4 Bramblets across two camera screens; roster reads `Players 13/64` |
 | Depth | three parallax bands behind the play (far ridge, conifer ridge, near tree line) + a foreground grass band *in front of* the player |
 | Silhouette | every body and every tree carries a 1 source-px ink ring; no body is a bare fill on the world |
-| Animation | 18 hero frames in five sets (`idle`, `walk`, `jump`, `attack`, `hurt`) and 8 mob frames in four (`idle`, `walk`, `hurt`, `die`) |
+| Animation | 20 hero frames in six sets (`idle`, `walk`, `jump`, `climb`, `attack`, `hurt`) and 8 mob frames in four (`idle`, `walk`, `hurt`, `die`) |
 | Groundedness | an ink ellipse drop shadow under the feet that stays on the ground while the body is airborne |
 | A place, not a void | tile-set ground (grass lip → loam → dark loam, seams at whole tiles) and 12 px platforms |
 | Readability | bare ink-haloed name tags; gold is you, lilac is someone else |
@@ -74,6 +74,7 @@ matches it):
 | `idle` | 4 | 240 / 240 / 240 / 120 ms | two still beats, a one-pixel breath, a blink |
 | `walk` | 4 | 66 ms (15 fps) | contact → pass → contact → pass |
 | `jump` | 4 | 120 / 140 / 140 / 100 ms | rise, hold, fall with legs reaching, land recovering the crouch |
+| `climb` | 2 | 160 ms | hands and knees alternate: one hand high on the rail with the opposite knee on a rung, then the swap. The extended foot stays on the canvas bottom in both frames, so the feet anchor holds and no rung step shifts the hitbox |
 | `attack` | 4 | 90 / 70 / 70 / 100 ms | wind-up, swing, hold, recover |
 | `hurt` | 2 | 90 ms | knocked back one step, arms up |
 | mob `idle` / `walk` | 2 / 4 | 260 ms / 90 ms | breathing; a leg shuffle |
