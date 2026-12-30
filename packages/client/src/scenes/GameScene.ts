@@ -10,6 +10,7 @@ import {
   kindOfMonsterId,
 } from '@slopstory/shared';
 import Phaser from 'phaser';
+import { mountChannelList, type ChannelList } from '../channels';
 import { createHud, type Hud, type MobBar, wireRoom } from '../hud';
 import { tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
@@ -52,6 +53,9 @@ export class GameScene extends Phaser.Scene {
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private hud!: Hud;
+  private channels?: ChannelList;
+  /** the channel list is up: the world keeps ticking behind the scrim, but this body takes no input */
+  private paused = false;
   private client = new Client();
   private unwire?: () => void;
   private frozen = false;
@@ -95,15 +99,56 @@ export class GameScene extends Phaser.Scene {
       string,
       Phaser.Input.Keyboard.Key
     >;
+    // the dialog hands focus back here when it closes
+    this.game.canvas.tabIndex = -1;
+    document.addEventListener('keydown', (event) => {
+      if (event.code !== 'KeyC' || this.channels !== undefined || this.room === undefined) return;
+      this.openChannelList();
+    });
 
     try {
       this.attachRoom(await this.client.joinOrCreate('map'));
-    } catch {
-      this.hud.setConnection('disconnected');
+    } catch (error) {
+      // a full map is the one refusal the design answers with the list, not with a dead-connection scrim
+      if (error instanceof Error && /full/i.test(error.message)) this.openChannelList();
+      else this.hud.setConnection('disconnected');
     }
   }
 
+  /** design/world/channels.html: the list opens over the live map, which is never torn down. */
+  private openChannelList(): void {
+    this.game.canvas.focus(); // focus has somewhere to come back to
+    this.paused = true;
+    this.channels = mountChannelList(this.game.canvas.parentElement!, {
+      mapName: MAIN_WORLD.name,
+      current: () => (this.room?.state as { channel?: number } | undefined)?.channel,
+      onJoin: (channel) => this.joinChannel(channel),
+      onClose: () => {
+        this.paused = false;
+        this.channels = undefined;
+        this.game.canvas.focus();
+      },
+    });
+  }
+
+  /** The server's own refusal, verbatim, is what the dialog prints; the current room survives it. */
+  private async joinChannel(channel: number): Promise<string | undefined> {
+    const previous = this.room;
+    let next: Room;
+    try {
+      next = await this.client.joinOrCreate('map', { channel });
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    this.attachRoom(next);
+    // the channel just left must lose this tab from its roster, or the list lies about who is where
+    await previous?.leave(true);
+    return undefined;
+  }
+
   private attachRoom(room: Room): void {
+    this.channels?.destroy(); // a re-join never inherits a dialog opened against the old room
+    this.channels = undefined;
     this.unwire?.();
     for (const avatar of this.sprites.values()) {
       avatar.sprite.destroy();
@@ -129,6 +174,7 @@ export class GameScene extends Phaser.Scene {
     this.unwire = wireRoom(this.hud, room);
 
     room.onLeave(() => {
+      if (this.room !== room) return; // a channel we have already left must not freeze the one we joined
       this.frozen = true; // the canvas keeps the last frame: the world holds still at last known positions
       this.cameras.main.stopFollow();
     });
@@ -179,6 +225,7 @@ export class GameScene extends Phaser.Scene {
             .filter((obj): obj is Phaser.GameObjects.Text => obj instanceof Phaser.GameObjects.Text)
             .map((tag) => String(tag.text)),
         readTextures,
+        () => this.channels?.snapshot(),
       );
     }
   }
@@ -226,7 +273,7 @@ export class GameScene extends Phaser.Scene {
     // says dead the local steps must be idle too, or the corpse runs on one tab and lies flat on the other
     const dead = room.state?.players?.get(room.sessionId)?.anim === 'dead';
     const idle: MoveInput = { moveX: 0, jump: false, down: false, up: false, attack: false };
-    const frame = dead ? idle : (held ?? { moveX, jump, down, up, attack });
+    const frame = dead || this.paused ? idle : (held ?? { moveX, jump, down, up, attack });
     // send the due steps first, then read render values — the SDK warns on the reverse order
     prediction.step(
       prediction.predict.tick(performance.now()),
