@@ -22,3 +22,14 @@ export const ATTACK_REACH = 40; // px of hitbox in front of the 24×48 box: noth
 export const ATTACK_ACTIVE_MS = 180; // how long a swing's hitbox is live — just over five ticks, so it spans several hit loops
 export const ATTACK_COOLDOWN_MS = 400; // dead time after a swing: a held attack key buys one hit, never a drain
 export const MONSTER_RESPAWN_MS = 8000; // how long a killed mob stays off the map before it walks its patrol again
+
+// progression: the server owns these four numbers, the HUD only prints them (design/combat/)
+export const HP_BASE = 60; // HP at level 1
+export const HP_PER_LEVEL = 12; // added max HP per level past the first
+export const EXP_BASE = 40; // EXP needed for level 2; level n needs EXP_BASE * n
+export const MAX_LEVEL = 10; // the cap: no EXP is earned past it
+
+// touch damage: a patrolling mob drains HP in discrete hits; the server owns all three numbers
+export const TOUCH_DAMAGE = 10; // six touches kill a fresh level-1 player — a mob hurts, it does not insta-kill
+export const HURT_INVULN_MS = 1000; // a beat after each touch before the next one lands, so contact drains in steps
+export const RESPAWN_MS = 2500; // how long a body lies flat before it stands again at spawn
