@@ -27,6 +27,7 @@ Every command a contributor needs is in `AGENTS.md`.
 - `↓` / `S` — down: drop through a one-way platform (with jump) and climb down ladders
 - `↑` / `W` also climbs a ladder while overlapping one — jump and up share the vertical key; `Space` alone releases a climb into a jump
 
-Everything you see is generated in code — today at boot from `design/system/tokens.css`, later by
-`npm run assets` into committed files. The repo ships no third-party art or audio; `CREDITS.md` names
-the source, author and licence of everything that ever does.
+Everything you see is generated in code: the tiles and avatars at boot from `design/system/tokens.css`,
+the world's frames baked into committed files by `npm run assets` from `design/world/frames.json`. The
+boot-time rectangles stay until the atlas loader lands. The repo ships no third-party art or audio;
+`CREDITS.md` names the source, author and licence of everything that ever does.

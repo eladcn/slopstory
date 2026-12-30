@@ -5,3 +5,6 @@ package-lock.json
 
 # Designer's mocks and design system are authored as-is; reformatting them is not our call.
 design/
+
+# assets.test.ts compares the committed atlas bytes byte-for-byte, so prettier must not reformat them.
+packages/client/public/assets/
