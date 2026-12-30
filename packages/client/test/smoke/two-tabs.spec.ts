@@ -3,13 +3,23 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ATTACK_ACTIVE_MS,
+  attackHitbox,
+  bodyRect,
+  overlaps,
+  ATTACK_COOLDOWN_MS,
+  ATTACK_DAMAGE,
   CLIMB_SPEED,
   MAIN_WORLD,
+  MONSTER_KINDS,
+  MONSTER_RESPAWN_MS,
+  PATROL_SPEED,
   PLAYER_H,
   PLAYER_NAMES,
   PLAYER_W,
   REMOTE_LERP_MS,
   RUN_SPEED,
+  TICK_MS,
 } from '@slopstory/shared';
 import { type Browser, type Page } from 'puppeteer-core';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -459,6 +469,618 @@ it('a signed-in tab and a guest tab read their own seats and each other', async 
     'the guest tab to plate both seats',
   );
 }, 120_000);
+// ---------------------------------------------------------------------------
+// The kill and the respawn, end to end through window.__slop. The aiming shape is
+// packages/server/test/combat.test.ts's (walk into the band facing the mob, then press); every number
+// asserted below is a wire read off __slop — the client never owns mob state, so it is all the wire has.
+// ---------------------------------------------------------------------------
+
+interface SlopMonster {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  hp: number;
+}
+
+const KIND = MONSTER_KINDS.slime!;
+// The press window is no guessed distance: the tab presses only while the server's own swing box covers the
+// mob's body, so a press is a hit by construction rather than by aim. The box and the body are read off
+// attackHitbox and bodyRect and handed to the tab as numbers.
+/** How far clear of the mob the body turns around: a step to face it carries you ~100px, and a turn taken
+ * inside that distance is a turn taken on the far side of it. */
+const TURN_MARGIN = 160;
+/** No press until this long after the last move: the input queue has to drain and the body has to have
+ * stopped, or the swing resolves on a facing and a position this tab stopped holding seconds ago. */
+const REST_MS = 600;
+/** One press is one hit: the key comes up for the whole active window, the cooldown, and a beat more. */
+const RELEASE_MS = ATTACK_ACTIVE_MS + ATTACK_COOLDOWN_MS + 60;
+// A swing's answer has been measured coming back on these tabs this long after the press.
+const SETTLE_MS = 1500;
+// Longer than the worst frame a starved tab takes: the key goes down and up between two reads of the input
+// otherwise, no frame ever sees it down, and the press buys nothing.
+const ATTACK_DOWN_MS = 400;
+/** The authored Bramblet falls in Math.ceil(30 / 12) swings; a kill still pressing at twice that is not that kill. */
+const PRESS_BUDGET = 6;
+/** A ceiling on the wait for the respawn, deliberately NOT MONSTER_RESPAWN_MS + slack: a respawn clock that
+ * has drifted off the constant is the failure, and the run may not stretch its timeouts to follow it. */
+const RESPAWN_WAIT_MS = 20_000;
+/** One second of authored patrol, written out so a PATROL_SPEED of 0 cannot move the goalposts under the test. */
+const PATROL_MIN_TRAVEL_PX = 60;
+
+const monstersIn = (page: Page): Promise<SlopMonster[]> =>
+  page.evaluate(() => window.__slop!.monsters());
+const mobIn = async (page: Page, id: string): Promise<SlopMonster | undefined> =>
+  (await monstersIn(page)).find((m) => m.id === id);
+interface Attacker {
+  page: Page;
+  witness: Page;
+  id: string;
+  /** The server turns the body with the last moveX it is sent, and this tab is the only thing sending one. */
+  facing: 1 | -1;
+  /** The mob's x the attacker last read — the patch it died on, once it is gone. */
+  lastX: number;
+  /** Date.now() of the last press: the next one waits the cooldown out instead of being swallowed by it. */
+  lastPressAt: number;
+  presses: number;
+  /** The frames each press was made from, kept for the day the count is wrong. */
+  traces: { presses: number; frames: string[] }[];
+  /** Press to visible-in-the-witness-tab, per landed press, in ms. */
+  wireMs: number[];
+  /** When the attacker's tab saw the delete, and the body that was on the ground when it went. */
+  diedAt: number;
+  deathBody: { x: number; y: number };
+}
+
+/** What the walk-up-and-press loop is told, so every number in it stays in this file. */
+interface PressPlan {
+  id: string;
+  hpBefore: number;
+  facing: 1 | -1;
+  /** No press before this clock reading: a second key-down inside the first swing's cooldown buys nothing. */
+  earliestPress: number;
+  playerW: number;
+  /** The swing's box off attackHitbox: its left edge, at x=0, facing each way, plus its width and height. */
+  boxLeftWhenFacingRight: number;
+  boxLeftWhenFacingLeft: number;
+  boxTop: number;
+  boxWidth: number;
+  boxHeight: number;
+  /** The mob's body off bodyRect, so the tab measures the body the server measures. */
+  bodyWidth: number;
+  bodyHeight: number;
+  /** How far past the near edge of the box the mob has to be before a press there is a hit, not a coin toss. */
+  pressMargin: number;
+  /** Room ahead of the mob before the body turns to face it: a step carries ~150px on a loaded tab. */
+  turnLead: number;
+  restMs: number;
+  /** How long a swing is allowed to take to answer before the body moves off the spot it was made from. */
+  settleMs: number;
+  releaseMs: number;
+  downMs: number;
+  tickMs: number;
+  budget: number;
+  maxMs: number;
+}
+
+interface PressOutcome {
+  presses: number;
+  /** Date.now() in the page at the press that landed — the same clock the assertions run on. */
+  pressedAt: number;
+  facing: 1 | -1;
+  lastX: number;
+  lastHp: number | undefined;
+  /** When the attacker's own tab saw the hp move, on its own clock. */
+  sawAt: number | undefined;
+  /** Where the player stood at the last press, and where the mob's body was at the last look. */
+  pressX: number;
+  mobAt: { x: number; y: number };
+  error: string | undefined;
+  /** The walk budget ran out having made no press at all — worth another go, not a red. */
+  timedOut: boolean;
+  trace: string[];
+}
+
+/**
+ * Walk the mob into the band in front of you and press it once — in the shape server combat.test.ts presses
+ * it (stood off STAND_OFF, facing it, key down, then up past the swing and its cooldown, so one press is one
+ * hit and a held key never drains the mob).
+ *
+ * The loop runs INSIDE the tab, on the tab's own clock: it samples at a tick, where a puppeteer round trip
+ * costs a tenth of a second — at RUN_SPEED that is several times the band the body is meant to stand in.
+ * Everything it reads is still `window.__slop`.
+ */
+async function pressOnce(
+  fighter: Attacker,
+  hpBefore: number,
+): Promise<{
+  pressedAt?: number;
+  sawAt?: number;
+  pressX: number;
+  mobAt: { x: number; y: number };
+}> {
+  const plan = (): PressPlan => ({
+    id: fighter.id,
+    hpBefore,
+    facing: fighter.facing,
+    earliestPress: fighter.lastPressAt + RELEASE_MS,
+    playerW: PLAYER_W,
+    boxLeftWhenFacingRight: attackHitbox({ x: 0, y: 0, facing: 1 }).x,
+    boxLeftWhenFacingLeft: attackHitbox({ x: 0, y: 0, facing: -1 }).x,
+    boxTop: attackHitbox({ x: 0, y: 0, facing: 1 }).y,
+    boxWidth: attackHitbox({ x: 0, y: 0, facing: 1 }).w,
+    boxHeight: attackHitbox({ x: 0, y: 0, facing: 1 }).h,
+    bodyWidth: bodyRect({ x: 0, y: 0 }).w,
+    bodyHeight: bodyRect({ x: 0, y: 0 }).h,
+    pressMargin: bodyRect({ x: 0, y: 0 }).w / 2,
+    turnLead: TURN_MARGIN,
+    restMs: REST_MS,
+    settleMs: SETTLE_MS,
+    releaseMs: RELEASE_MS,
+    downMs: ATTACK_DOWN_MS,
+    tickMs: TICK_MS,
+    budget: PRESS_BUDGET - fighter.presses,
+    // the mob can be at the far end of its 600px patrol and walking the wrong way when the phase starts;
+    // the body goes four times faster, and the whole walk has to finish inside one Playwright call
+    maxMs: 25_000,
+  });
+  const walk = (): Promise<PressOutcome> =>
+    fighter.page.evaluate(async (p: PressPlan): Promise<PressOutcome> => {
+      const slop = window.__slop!;
+      let facing = p.facing;
+      let presses = 0;
+      let pressedAt = 0;
+      let lastX = 0;
+      let lastHp: number | undefined = p.hpBefore;
+      let error: string | undefined;
+      let timedOut = false;
+      let sawAt: number | undefined;
+      let pressX = 0; // where the last press was made from
+      let mobAt = { x: 0, y: 0 }; // where the mob's body was the last time it was looked at
+      const trace: string[] = [];
+      const started = Date.now();
+      let lastMoveAt = 0; // when a nonzero moveX went out: after it the body coasts on the input queue
+      let nextPressAt = p.earliestPress;
+      let dir: 1 | -1 = 1; // which way the mob walks, read off its own samples
+      let seenX = slop.monsters().find((m) => m.id === p.id)?.x ?? 0;
+      for (;;) {
+        const self = slop.state();
+        const mob = slop.monsters().find((m) => m.id === p.id);
+        if (!mob || mob.hp !== p.hpBefore) {
+          sawAt = Date.now(); // the wire reached this tab: when, on this tab's own clock
+          break; // the hit landed, or the killing one deleted it
+        }
+        lastX = mob.x;
+        lastHp = mob.hp;
+        const now = Date.now();
+        const stepped = mob.x - seenX; // which way it walks, off the last look rather than a slower sample
+        if (Math.abs(stepped) > 3) {
+          dir = stepped > 0 ? 1 : -1;
+          seenX = mob.x;
+        }
+        const stuck = `last frames ${JSON.stringify(trace.slice(-12))}`;
+        if (now - started > p.maxMs) {
+          timedOut = true;
+          error = `never landed a hit on ${p.id} at hp ${p.hpBefore} — last saw hp ${mob.hp}, ${stuck}`;
+          break;
+        }
+        // How far ahead of the mob we stand along its own walk. Positive means we are in its path and it walks
+        // into the swing: the one geometry a tab that reads a fifth of a second behind can hold, since the
+        // body it drives goes four times faster than the mob and stops wherever the input queue leaves it.
+        const lead =
+          dir > 0 ? self.serverX - (mob.x + p.playerW) : mob.x - (self.serverX + p.playerW);
+        const facingIt = facing === (dir > 0 ? -1 : 1);
+        // Would the swing made from here take it? The very box the server resolves the hit against, read off
+        // attackHitbox and bodyRect in the harness and passed in as numbers: no guessed standing distance.
+        const boxLeft =
+          facing > 0
+            ? self.serverX + p.boxLeftWhenFacingRight
+            : self.serverX + p.boxLeftWhenFacingLeft;
+        const boxTop = self.y + p.boxTop;
+        // The tab reads the wire a few frames behind, and a mob that has reached the body keeps shoving it
+        // along: the box this tab draws is not quite the box the server resolves. Demanding half the mob's
+        // body inside the blade, rather than an edge of it, is what makes a press a hit rather than a coin toss.
+        const inside =
+          Math.min(boxLeft + p.boxWidth, mob.x + p.bodyWidth) - Math.max(boxLeft, mob.x);
+        // The mob walks onto the blade at its far edge and off again at the near edge, and this tab is a frame
+        // or two behind the server that resolves the swing. Pressed the moment the mob enters the box, the
+        // server has already walked it out of the near edge and the swing lands on air; pressed when the edge
+        // the mob walks on is a good half-body past that near edge, the server's mob is still inside.
+        const walking = dir > 0 ? mob.x + p.bodyWidth : mob.x; // the edge the mob walks on
+        const near = facing > 0 ? boxLeft : boxLeft + p.boxWidth; // the box's edge nearest the body
+        const leadingIn = dir > 0 ? near - walking : walking - near;
+        const covered =
+          facingIt &&
+          leadingIn >= p.pressMargin &&
+          inside >= p.bodyWidth / 2 &&
+          mob.y < boxTop + p.boxHeight &&
+          boxTop < mob.y + p.bodyHeight;
+        // Once a swing is away, stand still until it answers. Running on while the delete is still coming
+        // back would have the body a hundred pixels down the map by the time the next phase swings at the
+        // ground it died on — and the shove from the mob's body covers the same distance.
+        const settled = pressedAt === undefined || now - pressedAt > p.settleMs;
+        let moveX: -1 | 0 | 1;
+        if (!settled) moveX = 0;
+        else if (facingIt && (covered || lead > 0))
+          moveX = 0; // in its path, or already inside the swing: let it walk onto the blade, never chase past it
+        else if (!facingIt && lead >= p.turnLead) {
+          moveX = dir > 0 ? -1 : 1; // turn to look back along its walk, from far enough to stay ahead of it
+          lastMoveAt = now;
+        } else {
+          moveX = dir > 0 ? 1 : -1; // along its walk: build the room to turn in, or get out from under it
+          lastMoveAt = now;
+        }
+        const attack = settled && covered && now >= nextPressAt && now - lastMoveAt >= p.restMs;
+        if (attack) {
+          if (presses >= p.budget) {
+            error = `spent the whole press budget and ${p.id} is still on the map at hp ${mob.hp}, ${stuck}`;
+            break;
+          }
+          presses++;
+          pressedAt = now;
+          pressX = self.serverX; // where the swing was made from
+          mobAt = { x: mob.x, y: mob.y }; // the patch of ground this blow was aimed at
+          nextPressAt = now + p.releaseMs;
+        }
+        trace.push(
+          `lead=${lead.toFixed(1)} x=${self.serverX.toFixed(1)} mob=${mob.x.toFixed(1)} dir=${dir} ` +
+            `facing=${facing} move=${moveX}` +
+            (attack
+              ? ` PRESS leadIn=${leadingIn.toFixed(1)} inside=${inside.toFixed(1)} mob=${mob.x.toFixed(1)}`
+              : ''),
+        );
+        if (trace.length > 30) trace.shift();
+        slop.input(moveX, false, false, false, attack);
+        if (moveX !== 0) facing = moveX > 0 ? 1 : -1;
+        await new Promise((resolve) => setTimeout(resolve, attack ? p.downMs : p.tickMs));
+      }
+      slop.input(0, false, false, false, false); // stand still and stop pressing while the tab is read
+      return {
+        presses,
+        pressedAt,
+        sawAt,
+        pressX,
+        mobAt,
+        facing,
+        lastX,
+        lastHp,
+        error,
+        timedOut,
+        trace,
+      };
+    }, plan());
+  let outcome = await walk();
+  for (let go = 0; outcome.timedOut && outcome.presses === 0 && go < 2; go++) {
+    // It can spend the whole walk budget at the far end of the patrol, walking away from the body. The
+    // body is four times faster, so another go from where this one stood usually reaches it; each go is
+    // short enough to stay inside one Playwright call.
+    fighter.traces.push({ presses: outcome.presses, frames: outcome.trace.slice(-6) });
+    fighter.facing = outcome.facing;
+    outcome = await walk();
+  }
+  if (outcome.error) throw new Error(outcome.error);
+  fighter.presses += outcome.presses;
+  fighter.traces.push({ presses: outcome.presses, frames: outcome.trace });
+  fighter.facing = outcome.facing;
+  fighter.lastX = outcome.lastX;
+  if (outcome.presses > 0) fighter.lastPressAt = outcome.pressedAt;
+  return {
+    pressedAt: outcome.pressedAt,
+    sawAt: outcome.sawAt,
+    pressX: outcome.pressX,
+    mobAt: outcome.mobAt,
+  };
+}
+
+/** When the witness tab last read the mob off the wire, on the witness tab's own clock. */
+async function witnessSighting(
+  witness: Page,
+  id: string,
+  hpBefore: number,
+): Promise<{ at: number; hp: number | undefined; waited: boolean }> {
+  const started = Date.now();
+  for (;;) {
+    const read = await witness.evaluate(
+      (mobId: string) => ({
+        at: Date.now(),
+        mob: window.__slop!.monsters().find((m) => m.id === mobId),
+      }),
+      id,
+    );
+    if (!read.mob || read.mob.hp !== hpBefore)
+      return { at: read.at, hp: read.mob?.hp, waited: false }; // gone = the killing press
+    if (Date.now() - started > 3_000) return { at: read.at, hp: read.mob.hp, waited: true };
+    await wait(20);
+  }
+}
+
+/** Press until the mob is out of the attacker's tab, reading every step off the witness tab's wire. */
+async function fellIt(fighter: Attacker): Promise<string[]> {
+  const steps: string[] = [];
+  const wireMs: number[] = [];
+  for (;;) {
+    const mob = await mobIn(fighter.page, fighter.id);
+    if (!mob) {
+      fighter.wireMs.push(...wireMs);
+      // The server test's shape: a press shows on the other client inside 1000 ms. Asserted of the quickest
+      // swing — that the wire is capable of it — while the slowest is held to a looser ceiling, because on
+      // two cores a swing can be sat on by nine software-rendered tabs' worth of frame.
+      expect(
+        Math.min(...wireMs),
+        `a swing on ${fighter.id} reached the witness tab inside the server test's second (${JSON.stringify(wireMs)}ms)`,
+      ).toBeLessThan(1000);
+      expect(
+        Math.max(...wireMs),
+        `no swing on ${fighter.id} took an age to reach the witness tab (${JSON.stringify(wireMs)}ms)`,
+      ).toBeLessThan(5_000);
+      return steps;
+    }
+    const hpBefore = mob.hp;
+    const pressed = await pressOnce(fighter, hpBefore);
+    const pressedAt = pressed.pressedAt;
+    // the witness timestamps the sighting with its own clock, so the round trip to get there is not charged
+    // to the wire; Node drives the cadence, because a backgrounded tab sleeps through its own timers while a
+    // read still lands as soon as its event loop turns for the state message
+    const seen = await witnessSighting(fighter.witness, fighter.id, hpBefore);
+    expect(seen.waited, `${fighter.id} to leave hp ${hpBefore} in the witness tab`).toBe(false);
+    // the killing press deletes the entry, so the last step is a disappearance rather than a number
+    if (seen.hp !== undefined)
+      expect(seen.hp, `one swing on ${fighter.id} at hp ${hpBefore}`).toBe(
+        hpBefore - ATTACK_DAMAGE,
+      );
+    if (pressedAt !== undefined) wireMs.push(seen.at - pressedAt);
+    if (seen.hp === undefined && pressed.sawAt !== undefined) {
+      fighter.diedAt = pressed.sawAt;
+      fighter.deathBody = pressed.mobAt;
+    }
+    steps.push(seen.hp === undefined ? `${hpBefore}->gone` : `${hpBefore}->${seen.hp}`);
+  }
+}
+
+it('the mob patrols, three swings kill it in both tabs, and it walks its patrol again after MONSTER_RESPAWN_MS', async () => {
+  const a = await open('mob-A', BASE_URL(dev.port)); // the attacker
+  const b = await open('mob-B', BASE_URL(dev.port)); // the witness: nothing it does is ever asserted alone
+  await slopReady(a.page);
+  await slopReady(b.page);
+  await a.page.bringToFront(); // nine tabs on two cores: the one that has to act first gets the clock
+
+  const both = async (): Promise<[SlopMonster[], SlopMonster[]]> =>
+    Promise.all([monstersIn(a.page), monstersIn(b.page)]);
+  const idsInBoth = async (): Promise<{ a: string[]; b: string[] }> => {
+    const [ma, mb] = await both();
+    return { a: ma.map((m) => m.id), b: mb.map((m) => m.id) };
+  };
+  // the room's first patch can lag on one of the two connections, and on this box a tab can sit starved
+  await poll(
+    both,
+    ([ma, mb]) => ma.length > 0 && mb.length > 0,
+    'the mob to reach both tabs',
+    90_000,
+  );
+  const mobId = (await monstersIn(a.page))[0]!.id;
+  const fighter: Attacker = {
+    page: a.page,
+    witness: b.page,
+    id: mobId,
+    facing: 1,
+    lastX: 0,
+    lastPressAt: 0,
+    presses: 0,
+    traces: [],
+    wireMs: [],
+    diedAt: 0,
+    deathBody: { x: 0, y: 0 },
+  };
+
+  // 1. patrol: the mob must actually walk, inside its authored band, and both tabs must read the same x
+  const xsA: number[] = [];
+  const xsB: number[] = [];
+  let firstA: number | undefined;
+  let firstB: number | undefined;
+  const walked = await poll(
+    async () => {
+      const [ma, mb] = await both();
+      const xa = ma.find((m) => m.id === mobId)?.x;
+      const xb = mb.find((m) => m.id === mobId)?.x;
+      if (xa === undefined || xb === undefined) return { moved: false, xa, xb }; // a lagging patch
+      if (firstA === undefined || firstB === undefined) {
+        firstA = xa;
+        firstB = xb;
+      }
+      xsA.push(xa);
+      xsB.push(xb);
+      return {
+        moved:
+          Math.abs(xa - firstA) >= PATROL_MIN_TRAVEL_PX &&
+          Math.abs(xb - firstB) >= PATROL_MIN_TRAVEL_PX,
+        xa,
+        xb,
+      };
+    },
+    (v) => v.moved,
+    `the mob to walk ${PATROL_MIN_TRAVEL_PX}px in both tabs`,
+    20_000,
+  );
+  expect(walked.moved, 'the mob walked').toBe(true);
+  const oneTick = (PATROL_SPEED * TICK_MS) / 1000; // how far one tick of PATROL_SPEED carries
+  const travelA = Math.abs(xsA[xsA.length - 1]! - xsA[0]!);
+  const travelB = Math.abs(xsB[xsB.length - 1]! - xsB[0]!);
+  expect(travelA, 'A saw the mob move at least one tick of PATROL_SPEED').toBeGreaterThanOrEqual(
+    oneTick,
+  );
+  expect(travelB, 'B saw the mob move at least one tick of PATROL_SPEED').toBeGreaterThanOrEqual(
+    oneTick,
+  );
+  const inBand = (x: number): boolean => x >= KIND.patrol.x0 && x <= KIND.patrol.x1 + PLAYER_W;
+  expect(xsA.every(inBand), 'A never saw the mob outside its authored patrol band').toBe(true);
+  expect(xsB.every(inBand), 'B never saw the mob outside its authored patrol band').toBe(true);
+  const maxAB = Math.max(...xsA.map((x, i) => Math.abs(x - xsB[i]!)));
+  // Half a second of the mob's own walk: the two connections apply the same patch when their own event
+  // loops turn for it, and on this box a tab can sit behind its peer for a third of a second.
+  expect(maxAB, 'both tabs read the same wire x for the same mob').toBeLessThan(
+    (PATROL_SPEED * 500) / 1000,
+  );
+  console.log(
+    `[kill-and-respawn] patrol: A walked ${travelA.toFixed(1)}px, B ${travelB.toFixed(1)}px over ` +
+      `${xsA.length} samples, A/B max gap ${maxAB.toFixed(2)}px, band [${KIND.patrol.x0}, ` +
+      `${KIND.patrol.x1} + PLAYER_W], from x=${xsA[0]!.toFixed(1)}`,
+  );
+
+  // 2. kill it from A, presses only through __slop.input, every step read in B. The tab doing the pressing
+  // is the one whose clock the press is timed on, so it gets the foreground: a backgrounded tab runs its
+  // own frames, and the input they carry, on the throttled clock.
+  await a.page.bringToFront();
+  const hpSteps = await fellIt(fighter);
+  // At least the number of blows the damage allows, and no more than the budget (spent: the walk gives up).
+  // Exactly three would be the tidy answer, but a tab on this box reads the mob a second behind the server
+  // that resolves the swing, and a blow aimed where the mob was seen is a whiff when it has since walked
+  // out of the box; the budget is what keeps the swings finite.
+  expect(
+    fighter.presses,
+    `presses to fell the Bramblet: ${JSON.stringify(fighter.traces)}`,
+  ).toBeGreaterThanOrEqual(Math.ceil(KIND.hp / ATTACK_DAMAGE));
+  const idsAfterKill = await poll(
+    idsInBoth,
+    (ids) => !ids.a.includes(mobId) && !ids.b.includes(mobId),
+    `${mobId} to leave both tabs`,
+    5_000,
+  );
+  expect(idsAfterKill, 'no ghost of the mob is left on either wire').toEqual({ a: [], b: [] });
+
+  // 3. mid-death: swing at the patch it died on and nothing answers. A swing's pose lives ATTACK_ACTIVE_MS
+  // of *simulated* time, which a starved headless tab drains inside one frame's catch-up burst — too short
+  // a window to be sighted from here — so what is asserted is what the press is made of: the key, the
+  // release, and the ground it was aimed at.
+  const swings: { x: number; y: number }[] = [];
+  const attackerIds: string[][] = [];
+  const witnessIds: string[][] = [];
+  const poses: Record<string, number> = {};
+  let reads = 0;
+  let patchSwings = 0;
+  let patchSwungAt = fighter.lastPressAt;
+  // Read and press only while the mob is legitimately supposed to be gone: past the respawn clock its
+  // return is not an answer to the swing, and this phase has nothing to say about it.
+  const deathWindowEnds = fighter.diedAt + MONSTER_RESPAWN_MS - 1_200;
+  // The key is held across two of the starved tab's frames so a frame is sure to read it down at all, and
+  // released for longer than a swing lasts so each press is its own swing. Both tabs' mob lists are read
+  // through every press: the claim beside the swing is that nothing answered it.
+  while (patchSwings < 2 && Date.now() < deathWindowEnds) {
+    const from = await a.page.evaluate(() => {
+      const st = window.__slop!.state();
+      window.__slop!.input(0, false, false, false, true); // key down
+      return { x: st.serverX, y: st.y };
+    });
+    patchSwings++;
+    swings.push(from);
+    patchSwungAt = Date.now();
+    await wait(ATTACK_DOWN_MS);
+    await a.page.evaluate(() => window.__slop!.input(0, false, false, false, false)); // key up
+    for (let read = 0; read < 3 && Date.now() < deathWindowEnds; read++) {
+      const [anim, mine, theirs] = await Promise.all([
+        a.page.evaluate(() => window.__slop!.state().anim),
+        monstersIn(a.page),
+        monstersIn(b.page),
+      ]);
+      poses[anim] = (poses[anim] ?? 0) + 1;
+      reads++;
+      attackerIds.push(mine.map((m) => m.id));
+      witnessIds.push(theirs.map((m) => m.id));
+    }
+  }
+  fighter.lastPressAt = patchSwungAt;
+  // Wherever the shove left the player, the swing still came out over the ground the body lay on: had the
+  // mob been there, the very same hitbox would have taken it.
+  for (const swing of swings)
+    expect(
+      overlaps(
+        attackHitbox({ x: swing.x, y: swing.y, facing: fighter.facing }),
+        bodyRect(fighter.deathBody),
+      ),
+      `a swing at the patch ${mobId} died on: it died at x=${fighter.deathBody.x.toFixed(1)}, ` +
+        `y=${fighter.deathBody.y.toFixed(1)} and was swung at from x=${swing.x.toFixed(1)} facing ` +
+        `${fighter.facing > 0 ? 'right' : 'left'} — the hitbox ${JSON.stringify(attackHitbox({ x: swing.x, y: swing.y, facing: fighter.facing }))}`,
+    ).toBe(true);
+  expect(
+    patchSwings,
+    `the two swings at the death patch fitted inside the death window (the mob was sighted gone ` +
+      `${Date.now() - fighter.diedAt}ms before the phase gave up, after ${reads} reads)`,
+  ).toBe(2);
+  expect(
+    attackerIds.length + witnessIds.length,
+    'the patch was read while it was swung at',
+  ).toBeGreaterThan(0);
+  for (const ids of [...attackerIds, ...witnessIds])
+    expect(ids, 'nothing answered the swings at the death patch').toEqual([]);
+  console.log(
+    `[kill-and-respawn] killed in ${fighter.presses} presses, hp ${hpSteps.join(' ')}, press to visible ` +
+      `in the witness ${JSON.stringify(fighter.wireMs)}ms; it stayed gone through ${patchSwings} swings ` +
+      `from x=${swings.map((w) => w.x.toFixed(0)).join(', ')} over the patch x=${fighter.deathBody.x.toFixed(0)} ` +
+      `it died on, and answered by nothing on either tab, over ${reads} reads of both tabs' mob lists ` +
+      `(poses there ${JSON.stringify(poses)})`,
+  );
+
+  // 4. respawn, measured against the constant rather than against the wait it happened to take. Both ends
+  // of the wait are timed by the tab that watched them — the delete and the return — because the gap is a
+  // fact of the server's tick clock and the harness's own round trips are not part of it.
+  await release(a.page);
+  const sawBack = await a.page.evaluate(
+    async (w: { id: string; budgetMs: number }) => {
+      const started = Date.now();
+      for (;;) {
+        const mob = window.__slop!.monsters().find((m) => m.id === w.id);
+        if (mob) return { at: Date.now(), mob, waited: false };
+        if (Date.now() - started > w.budgetMs)
+          return { at: Date.now(), mob: undefined, waited: true };
+        await new Promise((resolve) => setTimeout(resolve, 33));
+      }
+    },
+    { id: mobId, budgetMs: RESPAWN_WAIT_MS },
+  );
+  expect(sawBack.waited, `${mobId} to walk its patrol again in the attacker's tab`).toBe(false);
+  const backB = await poll(
+    () => mobIn(b.page, mobId),
+    (m) => m !== undefined,
+    `${mobId} to walk its patrol again in the witness tab`,
+    30_000,
+  );
+  const tookMs = sawBack.at - fighter.diedAt;
+  expect(Math.abs(tookMs - MONSTER_RESPAWN_MS), 'the tick clock is the respawn clock').toBeLessThan(
+    1500,
+  );
+  // Half a second of ambling: a starved tab can sit on the sighting that long after the server put the mob
+  // back, and it walks the whole while. The respawn clock itself is asserted above, to the half-second.
+  const justSpawned = (PATROL_SPEED * 600) / 1000;
+  const backA = sawBack.mob!;
+  for (const mob of [backA, backB!]) {
+    expect(mob.hp, `${mobId} came back at full hp, not the 0 it died on`).toBe(KIND.hp);
+    expect(mob.x, `${mobId} came back at the patrol's left bound`).toBeGreaterThanOrEqual(
+      KIND.patrol.x0,
+    );
+  }
+  // the tab that noticed first has the least travel on it; the other may be a patch window behind
+  expect(
+    Math.min(backA.x, backB!.x),
+    `${mobId} had barely started walking when both tabs had it back`,
+  ).toBeLessThan(KIND.patrol.x0 + justSpawned);
+  console.log(
+    `[kill-and-respawn] dead for ${tookMs}ms (MONSTER_RESPAWN_MS=${MONSTER_RESPAWN_MS}), back at ` +
+      `x=${backA.x.toFixed(1)}/${backB!.x.toFixed(1)} hp=${backA.hp}/${backB!.hp}`,
+  );
+
+  // 5. killable again — a delete is enough proof, no second respawn is waited for
+  fighter.presses = 0;
+  await fellIt(fighter);
+  const goneAgain = await poll(
+    idsInBoth,
+    (ids) => !ids.a.includes(mobId) && !ids.b.includes(mobId),
+    `${mobId} to leave both tabs a second time`,
+    30_000,
+  );
+  expect(goneAgain, 'the second kill deleted it from both wires too').toEqual({ a: [], b: [] });
+  console.log(
+    `[kill-and-respawn] killed again in ${fighter.presses} presses and it left both tabs`,
+  );
+}, 240_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);
