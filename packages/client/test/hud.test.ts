@@ -3,6 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import {
+  ANNOUNCE_LIFETIME_MS,
+  HP_BASE,
+  HP_PER_LEVEL,
   MAIN_WORLD,
   MAX_PLAYERS,
   PLAYER_NAMES,
@@ -95,6 +98,8 @@ const floatsIn = (root: HTMLElement): HTMLElement[] => [
 ];
 const chipIn = (root: HTMLElement): HTMLElement | null =>
   root.querySelector<HTMLElement>('.hud-target');
+const bannerIn = (root: HTMLElement): HTMLElement | null =>
+  root.querySelector<HTMLElement>('.hud-announce');
 const fillOf = (el: Element | null): HTMLElement | null =>
   el?.querySelector<HTMLElement>('.meter__fill') ?? null;
 const MOB = { id: 'slime-0', name: 'Bramblet', hp: 18, maxHp: 30 };
@@ -764,6 +769,11 @@ describe('game HUD', () => {
           hud.setMobBars([{ ...MOB, hp: 30 - cycle * 3, worldX: 100, worldY: 200 }], 0);
           hud.spawnFloat('damage', '-12', 100, 200, 0);
           hud.setEngagedMob({ ...MOB, hp: 30 - cycle * 3 });
+          hud.announceLevelUp({
+            level: cycle + 2,
+            fromMaxHp: HP_BASE,
+            toMaxHp: HP_BASE + HP_PER_LEVEL,
+          });
           hud.setMobBars([], 0);
           hud.setEngagedMob(undefined);
           vi.advanceTimersByTime(FLOAT_GONE_MS);
@@ -781,11 +791,13 @@ describe('game HUD', () => {
       live.hud.setMobBars([{ ...MOB, worldX: 100, worldY: 200 }], 0);
       live.hud.spawnFloat('damage', '-12', 100, 200, 0);
       live.hud.setEngagedMob(MOB);
+      live.hud.announceLevelUp({ level: 2, fromMaxHp: HP_BASE, toMaxHp: HP_BASE + HP_PER_LEVEL });
       expect(mobBarsIn(live.root)).toHaveLength(1);
       live.hud.destroy();
       expect(mobBarsIn(live.root)).toHaveLength(0);
       expect(floatsIn(live.root)).toHaveLength(0);
       expect(chipIn(live.root)).toBeNull();
+      expect(bannerIn(live.root)).toBeNull();
     });
 
     it('leaves the dialog Reconnect button as the only thing Tab can reach', () => {
@@ -794,6 +806,7 @@ describe('game HUD', () => {
       hud.setEngagedMob(MOB);
       hud.spawnFloat('damage', '-12', 100, 200, 0);
       hud.spawnFloat('kill', 'Bramblet', 120, 200, 0);
+      hud.announceLevelUp({ level: 2, fromMaxHp: HP_BASE, toMaxHp: HP_BASE + HP_PER_LEVEL });
 
       const stops = [
         ...root.querySelectorAll(
@@ -802,6 +815,81 @@ describe('game HUD', () => {
       ];
       expect(stops.map(text)).toEqual(['Reconnect']);
 
+      hud.destroy();
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // #40: a kill pays EXP and the level-up says what it bought. The banner is the one piece of that which
+  // the HUD owns outright: the numbers come off the wire, the copy and the dismissal are design/combat's
+  // #state-level-up, and the player's hands stay on the keys while it is up.
+  // ---------------------------------------------------------------------------
+  describe('the level-up banner', () => {
+    it('announces the level and both max HPs in the design copy, as a polite live region', () => {
+      const { root, hud } = mount();
+      hud.announceLevelUp({ level: 4, fromMaxHp: 60, toMaxHp: 72 });
+
+      const banners = root.querySelectorAll('.hud-announce');
+      expect(banners).toHaveLength(1);
+      const banner = banners[0]!;
+      expect(banner.className).toBe('hud-anchor hud-announce panel announce');
+      expect(banner.getAttribute('role')).toBe('status');
+      expect(banner.getAttribute('aria-live')).toBe('polite');
+      expect(text(banner.querySelector('.announce__title'))).toBe('Level 4');
+      expect(text(banner.querySelector('.announce__body'))).toBe('Max HP 60 → 72 · HP refilled');
+
+      // the colour is the design system's, not one this file writes down
+      expect(tokensCss).toMatch(/\.announce__title\s*\{[^}]*color:\s*var\(--accent-gold\)/);
+      expect(tokensCss).toMatch(/\.announce__body\s*\{[^}]*color:\s*var\(--text-secondary\)/);
+
+      hud.destroy();
+    });
+
+    it('takes no focus and holds no control while the fight goes on', () => {
+      const { root, hud, doc } = mount();
+      hud.updateSelf({ level: 1, exp: 0, hp: HP_BASE, maxHp: HP_BASE });
+      const before = doc.activeElement;
+
+      hud.announceLevelUp({ level: 2, fromMaxHp: HP_BASE, toMaxHp: HP_BASE + HP_PER_LEVEL });
+      const banner = bannerIn(root)!;
+      expect(banner).not.toBeNull();
+      expect(doc.activeElement).toBe(before); // the banner never takes the focus the player is mid-swing with
+      expect(banner.contains(doc.activeElement)).toBe(false);
+      expect(
+        banner.querySelector('button, [href], input, select, textarea, [tabindex]'),
+      ).toBeNull();
+
+      hud.destroy();
+    });
+
+    it('re-raises the one banner the mock has rather than stacking a second, then lets go of it', () => {
+      const { root, hud } = mount();
+      vi.useFakeTimers();
+      try {
+        hud.announceLevelUp({ level: 2, fromMaxHp: HP_BASE, toMaxHp: HP_BASE + HP_PER_LEVEL });
+        const banner = bannerIn(root)!;
+        expect(text(banner.querySelector('.announce__title'))).toBe('Level 2');
+
+        hud.announceLevelUp({
+          level: 3,
+          fromMaxHp: HP_BASE + HP_PER_LEVEL,
+          toMaxHp: HP_BASE + HP_PER_LEVEL * 2,
+        });
+        expect(root.querySelectorAll('.hud-announce')).toHaveLength(1);
+        expect(bannerIn(root)).toBe(banner); // the same node with new text, not a second banner under it
+        expect(text(banner.querySelector('.announce__title'))).toBe('Level 3');
+        expect(text(banner.querySelector('.announce__body'))).toBe(
+          `Max HP ${HP_BASE + HP_PER_LEVEL} → ${HP_BASE + HP_PER_LEVEL * 2} · HP refilled`,
+        );
+
+        vi.advanceTimersByTime(ANNOUNCE_LIFETIME_MS - 1); // the re-raise restarted the clock
+        expect(bannerIn(root)).toBe(banner);
+        vi.advanceTimersByTime(ANNOUNCE_LIFETIME_MS + 1);
+        expect(bannerIn(root)).toBeNull();
+        expect(root.textContent).not.toContain('HP refilled'); // removed, not hidden
+      } finally {
+        vi.useRealTimers();
+      }
       hud.destroy();
     });
   });

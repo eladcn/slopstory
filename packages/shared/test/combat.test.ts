@@ -27,6 +27,7 @@ import {
   stepMonster,
   stepPlayer,
   type MonsterSim,
+  type Hit,
   type PlayerSim,
   type TouchPlayerSim,
 } from '../src/index';
@@ -224,6 +225,26 @@ describe('a swing', () => {
     expect(b.hitThisSwing!.has(m.id)).toBe(false);
   });
 
+  it('names the one swing that killed it, so the room pays exactly one body for the kill', () => {
+    const m = mob(500 + PLAYER_W + 8, ATTACK_DAMAGE * 2); // two hits from death
+    const a = player(500);
+    const b = player(500); // the same spot: both boxes on the same mob
+
+    startSwing(a, true);
+    stepPlayer(a, { ...NO_INPUT, attack: true }, MAIN_WORLD, dt);
+    const softened = resolveHits(a, [m]); // the first body takes it down to one hit of death
+
+    startSwing(b, true);
+    stepPlayer(b, { ...NO_INPUT, attack: true }, MAIN_WORLD, dt);
+    const felled = resolveHits(b, [m]);
+
+    expect(softened).toEqual([{ id: m.id, killed: false }]); // damaged it, did not fell it: no award here
+    expect(felled).toEqual([{ id: m.id, killed: true }]);
+    // the fact MapRoom acts on: across both hitters' entries, exactly one says killed
+    expect([...softened, ...felled].filter((h) => h.killed)).toHaveLength(1);
+    expect(m.dead).toBe(true);
+  });
+
   it('will not open a second swing while the one that landed is still cooling down', () => {
     const p = player(500);
     const m = mob(500 + PLAYER_W + 8, KIND.hp * 4);
@@ -288,7 +309,7 @@ describe('applyDamage, death and respawn', () => {
     expect(m.dead, `the room's own presses felled it (${felledIn} swings tried)`).toBe(true);
 
     live.length = 0; // MapRoom.tick's state.monsters.delete(id): the mob is off the iterable the hits read
-    const swingOverTheGrave = (): string[] => {
+    const swingOverTheGrave = (): Hit[] => {
       startSwing(p, true);
       stepPlayer(p, { ...NO_INPUT, attack: true }, MAIN_WORLD, dt);
       const landed = resolveHits(p, live);
@@ -305,7 +326,7 @@ describe('applyDamage, death and respawn', () => {
     // the box really did cover the patch: a mob stood there by the same swing, at the same moment, is hit
     const control = mob(500 + PLAYER_W + 8);
     live.push(m, control); // the dead one is back in the room's view exactly as the sim keeps it
-    expect(swingOverTheGrave()).toEqual([control.id]);
+    expect(swingOverTheGrave().map((h) => h.id)).toEqual([control.id]);
     expect(control.hp).toBe(KIND.hp - ATTACK_DAMAGE);
     expect(m.hp).toBe(0);
   });

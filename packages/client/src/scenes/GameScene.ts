@@ -60,6 +60,8 @@ export class GameScene extends Phaser.Scene {
   private lastMobHp = new Map<string, number>();
   /** The mob the chip is answering for, and when it was last hit; undefined means no chip is up. */
   private engaged?: { id: string; at: number };
+  /** The last progression numbers seen for this seat: a rise from here is the server's award arriving. */
+  private lastSelf?: { level: number; exp: number; maxHp: number };
 
   constructor() {
     super('game');
@@ -115,6 +117,7 @@ export class GameScene extends Phaser.Scene {
     this.hud.setEngagedMob(undefined);
     this.lastMobHp.clear();
     this.engaged = undefined;
+    this.lastSelf = undefined;
 
     this.room = room;
     const prediction = createPrediction(room);
@@ -210,6 +213,7 @@ export class GameScene extends Phaser.Scene {
     if (!players) return;
 
     const live = new Set<string>();
+    let self: NetPlayer | undefined; // this seat's own entry, read once per frame off the same patch the body is drawn from
     players.forEach((player: NetPlayer, key: string) => {
       live.add(key);
       const local = key === room.sessionId;
@@ -255,7 +259,10 @@ export class GameScene extends Phaser.Scene {
       avatar.tag.setPosition(seat.x, seat.y);
       avatar.tag.setText(seat.text);
       // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it
-      if (local) this.hud.updateSelf(player);
+      if (local) {
+        this.hud.updateSelf(player);
+        self = player;
+      }
     });
 
     for (const [key, avatar] of this.sprites) {
@@ -268,6 +275,16 @@ export class GameScene extends Phaser.Scene {
     // mobs are server-owned: never predicted, interpolated by the SDK's lerp exactly like a remote player
     const liveMobs = new Set<string>();
     const scrollX = this.cameras.main.scrollX;
+    // the award is the server's, so the only signal here is this seat's own numbers moving: a tab that
+    // watched the kill pays nothing and raises nothing
+    const was = this.lastSelf;
+    // a paid seat is its own exp going up — or its level going up, which is what wraps the bar back down
+    const paid =
+      self !== undefined && was !== undefined && (self.exp > was.exp || self.level > was.level);
+    if (self !== undefined && was !== undefined && self.level > was.level)
+      this.hud.announceLevelUp({ level: self.level, fromMaxHp: was.maxHp, toMaxHp: self.maxHp });
+    if (self) this.lastSelf = { level: self.level, exp: self.exp, maxHp: self.maxHp };
+
     const bars: MobBar[] = [];
     prediction.monsters()?.forEach((mob: NetMonster, id: string) => {
       liveMobs.add(id);
@@ -301,6 +318,17 @@ export class GameScene extends Phaser.Scene {
     });
     for (const [id, sprite] of this.mobSprites) {
       if (liveMobs.has(id)) continue;
+      // the EXP float marks the patch the mob died on, off the same seat the bar wore, before the sprite goes
+      const dead = paid ? MONSTER_KINDS[kindOfMonsterId(id)] : undefined;
+      if (dead) {
+        const seat = tagSeat(
+          dead.name,
+          sprite.x - PLAYER_W / 2,
+          sprite.y - sprite.height / 2,
+          this.mobLift,
+        );
+        this.hud.spawnFloat('exp', `+${dead.exp} EXP`, seat.x, seat.y, scrollX);
+      }
       sprite.destroy();
       this.mobSprites.delete(id);
     }
