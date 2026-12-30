@@ -2,8 +2,15 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { MAIN_WORLD, MAX_PLAYERS, PLAYER_NAMES, baseMaxHp, expToNext } from '@slopstory/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  MAIN_WORLD,
+  MAX_PLAYERS,
+  PLAYER_NAMES,
+  VIEWPORT_H,
+  baseMaxHp,
+  expToNext,
+} from '@slopstory/shared';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
 import { createHud, type Hud, wireRoom } from '../src/hud';
 import { createPrediction, type Prediction } from '../src/prediction';
@@ -78,6 +85,21 @@ const fillAt = (root: HTMLElement, which: 'hp' | 'exp'): HTMLElement =>
   rowAt(root, which).querySelector<HTMLElement>('.meter__fill')!;
 const valueAt = (root: HTMLElement, which: 'hp' | 'exp'): HTMLElement =>
   rowAt(root, which).querySelector<HTMLElement>('.meter__value')!;
+
+// the hit feedback: the bar over a mob's body, the top-centre chip, and the floats rising off it
+const mobBarsIn = (root: HTMLElement): HTMLElement[] => [
+  ...root.querySelectorAll<HTMLElement>('.mob__bar'),
+];
+const floatsIn = (root: HTMLElement): HTMLElement[] => [
+  ...root.querySelectorAll<HTMLElement>('.float'),
+];
+const chipIn = (root: HTMLElement): HTMLElement | null =>
+  root.querySelector<HTMLElement>('.hud-target');
+const fillOf = (el: Element | null): HTMLElement | null =>
+  el?.querySelector<HTMLElement>('.meter__fill') ?? null;
+const MOB = { id: 'slime-0', name: 'Bramblet', hp: 18, maxHp: 30 };
+// past FLOAT_LIFETIME_MS in src/hud.ts, which is itself past the sheet's 900 ms rise
+const FLOAT_GONE_MS = 2000;
 
 interface NetPlayer {
   x: number;
@@ -621,6 +643,168 @@ describe('game HUD', () => {
     other.hud.destroy();
     await leave(signedIn, guest);
   }, 30_000);
+
+  // ---------------------------------------------------------------------------
+  // #39: a mob the server confirmed damage on shows its hurt in three places at once — the numberless
+  // bar over its body, the top-centre chip, and a damage float. All three are DOM, all three are driven
+  // by an hp decrease on the wire, and the scene hands their numbers straight to these three methods.
+  // ---------------------------------------------------------------------------
+  describe('mob hit feedback', () => {
+    it('prints the engaged mob in the chip, whose own meter carries no number', () => {
+      const { root, hud } = mount();
+      hud.setEngagedMob(MOB);
+
+      const chips = root.querySelectorAll('.hud-target');
+      expect(chips).toHaveLength(1);
+      const chip = chipIn(root)!;
+      expect(chip.className).toBe('hud-anchor hud-target panel target');
+      expect(chip.getAttribute('role')).toBe('status');
+      expect(chip.getAttribute('aria-live')).toBe('polite');
+      expect(text(chip.querySelector('.target__name'))).toBe('Bramblet');
+      expect(text(chip.querySelector('.target__hp'))).toBe('18 / 30');
+
+      // the chip answers "how hurt" and its own meter answers nothing on its own: no number, no digits
+      const meter = chip.querySelector('.meter--sm')!;
+      expect(meter).not.toBeNull();
+      expect(meter.querySelector('.meter__value')).toBeNull();
+      expect(text(meter)).toBe('');
+      expect(fillOf(meter)!.style.width).toBe('60%');
+
+      // the scene calls this every frame: a mob whose numbers did not move writes no node
+      const number = chip.querySelector('.target__hp');
+      hud.setEngagedMob(MOB);
+      expect(chipIn(root)).toBe(chip);
+      expect(chip.querySelector('.target__hp')).toBe(number);
+
+      hud.destroy();
+    });
+
+    it('removes the chip when the mob is gone or forgotten: hidden is not the mechanism, 0 / 30 never prints', () => {
+      const { root, hud } = mount();
+      hud.setEngagedMob(MOB);
+      hud.setEngagedMob(undefined);
+
+      expect(root.querySelector('.hud-target')).toBeNull();
+      // nothing is left in the stage to hide, and no zeroed number was ever written
+      expect(root.querySelectorAll('.target__hp')).toHaveLength(0);
+      expect(text(root)).not.toContain('0 / 30');
+
+      hud.destroy();
+    });
+
+    it('draws one numberless bar per mob, updates the same node, and clamps a ratio it was not given', () => {
+      const { root, hud } = mount();
+      hud.setMobBars([{ ...MOB, hp: 6, worldX: 100, worldY: 200 }], 0);
+      expect(mobBarsIn(root)).toHaveLength(1);
+      const bar = mobBarsIn(root)[0]!;
+      expect(bar.className).toBe('meter meter--sm mob__bar');
+      expect(bar.querySelector('.meter__value')).toBeNull();
+      expect(text(bar)).toBe(''); // numberless by construction (criterion 1)
+      expect(fillOf(bar)!.style.width).toBe('20%');
+      // the world→stage conversion the deleted setNameplates used: x off the camera, y off the stage floor
+      expect(bar.style.left).toBe('100px');
+      expect(bar.style.bottom).toBe(`${VIEWPORT_H - 200}px`);
+
+      const fill = fillOf(bar);
+      hud.setMobBars([{ ...MOB, hp: 30, worldX: 100, worldY: 200 }], 40);
+      expect(
+        mobBarsIn(root),
+        'a second call reuses the bar rather than stacking another',
+      ).toHaveLength(1);
+      expect(fillOf(mobBarsIn(root)[0]!)).toBe(fill); // the same node, not a fresh one
+      expect(fillOf(bar)!.style.width).toBe('100%');
+      expect(bar.style.left).toBe('60px');
+
+      hud.setMobBars([], 0); // an id no longer live loses its bar
+      expect(mobBarsIn(root)).toHaveLength(0);
+
+      hud.setMobBars([{ ...MOB, hp: 40, worldX: 0, worldY: 0 }], 0);
+      expect(fillOf(mobBarsIn(root)[0]!)!.style.width).toBe('100%');
+      hud.setMobBars([{ ...MOB, hp: -5, worldX: 0, worldY: 0 }], 0);
+      expect(fillOf(mobBarsIn(root)[0]!)!.style.width).toBe('0%');
+
+      hud.destroy();
+    });
+
+    it('floats one aria-hidden word off the mob and lets go of it when the rise is over', () => {
+      const { root, hud } = mount();
+      vi.useFakeTimers();
+      try {
+        hud.spawnFloat('damage', '-12', 100, 200, 0);
+
+        expect(floatsIn(root)).toHaveLength(1);
+        const float = floatsIn(root)[0]!;
+        expect(float.className).toBe('float float--damage');
+        expect(float.getAttribute('aria-hidden')).toBe('true');
+        expect(text(float)).toBe('-12');
+        expect(float.style.left).toBe('100px');
+        expect(float.style.bottom).toBe(`${VIEWPORT_H - 200}px`);
+
+        vi.advanceTimersByTime(FLOAT_GONE_MS); // jsdom never fires animationend: the timer is what frees it
+        expect(floatsIn(root)).toHaveLength(0);
+
+        // the kind and the text are parameters, not a damage special case (#40 sends 'exp' through here)
+        hud.spawnFloat('exp', '+40 EXP', 100, 200, 0);
+        expect(floatsIn(root)).toHaveLength(1);
+        expect(floatsIn(root)[0]!.className).toBe('float float--exp');
+        expect(text(floatsIn(root)[0]!)).toBe('+40 EXP');
+        vi.advanceTimersByTime(FLOAT_GONE_MS);
+        expect(floatsIn(root)).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+      hud.destroy();
+    });
+
+    it('gives every transient back after ten hit cycles, and takes them all when it is destroyed', () => {
+      const { root, hud } = mount();
+      vi.useFakeTimers();
+      try {
+        for (let cycle = 0; cycle < 10; cycle++) {
+          hud.setMobBars([{ ...MOB, hp: 30 - cycle * 3, worldX: 100, worldY: 200 }], 0);
+          hud.spawnFloat('damage', '-12', 100, 200, 0);
+          hud.setEngagedMob({ ...MOB, hp: 30 - cycle * 3 });
+          hud.setMobBars([], 0);
+          hud.setEngagedMob(undefined);
+          vi.advanceTimersByTime(FLOAT_GONE_MS);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(floatsIn(root)).toHaveLength(0);
+      expect(mobBarsIn(root)).toHaveLength(0);
+      expect(chipIn(root)).toBeNull();
+      hud.destroy();
+
+      // and a HUD torn down mid-fight leaves none of its furniture on the page
+      const live = mount();
+      live.hud.setMobBars([{ ...MOB, worldX: 100, worldY: 200 }], 0);
+      live.hud.spawnFloat('damage', '-12', 100, 200, 0);
+      live.hud.setEngagedMob(MOB);
+      expect(mobBarsIn(live.root)).toHaveLength(1);
+      live.hud.destroy();
+      expect(mobBarsIn(live.root)).toHaveLength(0);
+      expect(floatsIn(live.root)).toHaveLength(0);
+      expect(chipIn(live.root)).toBeNull();
+    });
+
+    it('leaves the dialog Reconnect button as the only thing Tab can reach', () => {
+      const { root, hud } = mount();
+      hud.setMobBars([{ ...MOB, worldX: 100, worldY: 200 }], 0);
+      hud.setEngagedMob(MOB);
+      hud.spawnFloat('damage', '-12', 100, 200, 0);
+      hud.spawnFloat('kill', 'Bramblet', 120, 200, 0);
+
+      const stops = [
+        ...root.querySelectorAll(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      ];
+      expect(stops.map(text)).toEqual(['Reconnect']);
+
+      hud.destroy();
+    });
+  });
 });
 
 async function joinPair(): Promise<{ a: Room; b: Room }> {
