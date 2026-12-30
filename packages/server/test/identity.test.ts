@@ -136,7 +136,7 @@ describe('identity on the wire', () => {
     const declared = Object.getOwnPropertyNames(
       Object.getPrototypeOf(new MoveInputSchema()),
     ).filter((field) => field !== 'constructor');
-    expect(declared.sort()).toEqual(['down', 'jump', 'moveX', 'up']); // the one client→server message
+    expect(declared.sort()).toEqual(['attack', 'down', 'jump', 'moveX', 'up']); // the one client→server message
 
     const victim = await joinWith();
     const watcher = await joinWith();
