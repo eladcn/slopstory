@@ -171,6 +171,49 @@ describe('createAudio', () => {
     expect(mgr.plays.map((p) => p.key)).toEqual(['hit']);
   });
 
+  // #107's two halves of the same rule: a muted engine is a silent one on the way in and on the way out,
+  // and the silence the player chose is the storage's, not the engine's.
+  it('takes neither the theme nor an sfx while muted, and unmuting hands the manager one bed, never two', () => {
+    const { mgr, eng } = build();
+
+    eng.setMuted(true);
+    eng.playTheme('fernhollow-glade', LOOP);
+    eng.playSfx('hit');
+    expect(mgr.plays).toEqual([]);
+    expect(eng.playCount()).toBe(0);
+
+    // the mute's own answer is the word in the column, never a confirmation sound on either press
+    eng.setMuted(false);
+    expect(mgr.plays).toEqual([]);
+    expect(eng.playCount()).toBe(0);
+
+    eng.playTheme('fernhollow-glade', LOOP);
+    eng.playSfx('hit');
+    // the scene asks for the bed again on the next frame: the engine's own idempotence keeps it one bed
+    eng.playTheme('fernhollow-glade', LOOP);
+    expect(mgr.plays.filter((p) => p.loop)).toHaveLength(1);
+    expect(mgr.plays.map((p) => p.key)).toEqual(['fernhollow-glade', 'hit']);
+    expect(eng.playCount()).toBe(2);
+    expect(eng.theme()).toBe('fernhollow-glade');
+  });
+
+  it('outlives the engine it was set in, so a rebuild from the same storage comes back silent', () => {
+    const storage = new FakeStorage();
+    const first = build({ storage });
+
+    first.eng.setMuted(true);
+    expect(storage.values.get(SOUND_MUTE_KEY)).toBe('true');
+
+    // the boot main.ts performs: a new engine over the same storage, muted before a single call was made
+    const second = build({ storage });
+    expect(second.eng.muted()).toBe(true);
+    second.eng.playTheme('fernhollow-glade', LOOP);
+    expect(second.mgr.plays).toEqual([]);
+    expect(second.eng.playCount()).toBe(0);
+    expect(second.eng.theme()).toBeUndefined();
+    expect(second.eng.loop()).toBeUndefined();
+  });
+
   it('writes the master volume to the manager exactly once, at construction', () => {
     const { mgr, eng } = build({ volume: 0.6 });
     expect(mgr.volumeWrites).toBe(1);

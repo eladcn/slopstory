@@ -611,6 +611,8 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
       word.className = 'pill pill--neutral';
       // the player cannot hear whether M did anything, so this word is the only confirmation they get
       word.setAttribute('role', 'status');
+      // pressed with no pointer on screen: the word has to be spoken on the key itself, not on the next focus
+      word.setAttribute('aria-live', 'polite');
       word.textContent = 'Sound off';
       soundColumn.replaceChildren(word);
       return;
