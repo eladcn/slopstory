@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { MAIN_WORLD, baseMaxHp } from '@slopstory/shared';
 
 export type Db = Database.Database;
 type Statement<Bind extends unknown[], Result = unknown> = Database.Statement<Bind, Result>;
@@ -16,11 +17,52 @@ export interface CharacterRow {
   look: string;
 }
 
+/** What `GET /character` answers for a signed-in account: the nine fields, no coordinates. */
+export interface CharacterSummaryRow {
+  name: string;
+  look: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  exp: number;
+  map: string;
+  channel: number;
+  savedAt: number;
+}
+
+/** The numbers a seat is restored with — the columns `saves.ts` alone reads and writes. */
+export interface CharacterSeatRow {
+  level: number;
+  hp: number;
+  maxHp: number;
+  exp: number;
+  map: string;
+  channel: number;
+  x: number;
+  y: number;
+}
+
 /** The account behind a session cookie — the id is what the character routes resolve against. */
 export interface SessionAccountRow {
   id: number;
   handle: string;
 }
+
+/**
+ * One list feeds the `CREATE` and the `ALTER`, so the DDL and the column migration cannot drift.
+ * The DEFAULT clauses exist for the ALTER: SQLite refuses a NOT NULL column it has no way to fill.
+ */
+const CHARACTER_COLUMNS: [string, string][] = [
+  ['level', 'level INTEGER NOT NULL DEFAULT 1'],
+  ['hp', `hp INTEGER NOT NULL DEFAULT ${baseMaxHp()}`],
+  ['max_hp', `max_hp INTEGER NOT NULL DEFAULT ${baseMaxHp()}`],
+  ['exp', 'exp INTEGER NOT NULL DEFAULT 0'],
+  ['map', `map TEXT NOT NULL DEFAULT '${MAIN_WORLD.name}'`],
+  ['channel', 'channel INTEGER NOT NULL DEFAULT 1'],
+  ['x', `x REAL NOT NULL DEFAULT ${MAIN_WORLD.spawn.x}`],
+  ['y', `y REAL NOT NULL DEFAULT ${MAIN_WORLD.spawn.y}`],
+  ['saved_at', 'saved_at INTEGER NOT NULL DEFAULT 0'],
+];
 
 interface Prepared {
   insertAccount: Statement<[string, string, number]>;
@@ -28,9 +70,14 @@ interface Prepared {
   insertSession: Statement<[string, number, number]>;
   handleByToken: Statement<[string], SessionAccountRow>;
   deleteSession: Statement<[string]>;
-  insertCharacter: Statement<[number, string, string, number]>;
+  insertCharacter: Statement<[number, string, string, number, number]>;
   characterByAccount: Statement<[number], CharacterRow>;
   deleteCharacterByAccount: Statement<[number]>;
+  characterSummary: Statement<[number], CharacterSummaryRow>;
+  characterSeat: Statement<[number], CharacterSeatRow>;
+  saveCharacter: Statement<
+    [number, number, number, number, string, number, number, number, number, number]
+  >;
 }
 
 // ponytail: one in-process singleton connection — correct for the single container the brief ships,
@@ -60,13 +107,32 @@ export function getStore(): Db {
       'SELECT a.id AS id, a.handle AS handle FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?',
     ),
     deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
+    // the numbers are seeded here, beside the columns that own them: a row is never half a character
     insertCharacter: db.prepare(
-      'INSERT INTO characters(account_id, name, look, created_at) VALUES(?, ?, ?, ?)',
+      `INSERT INTO characters(
+         account_id, name, look, created_at, saved_at,
+         level, hp, max_hp, exp, map, channel, x, y)
+       VALUES(?, ?, ?, ?, ?,
+         1, ${baseMaxHp()}, ${baseMaxHp()}, 0, '${MAIN_WORLD.name}', 1,
+         ${MAIN_WORLD.spawn.x}, ${MAIN_WORLD.spawn.y})`,
     ),
     characterByAccount: db.prepare<[number], CharacterRow>(
       'SELECT name, look FROM characters WHERE account_id = ?',
     ),
     deleteCharacterByAccount: db.prepare('DELETE FROM characters WHERE account_id = ?'),
+    characterSummary: db.prepare<[number], CharacterSummaryRow>(
+      `SELECT name, look, level, hp, max_hp AS maxHp, exp, map, channel, saved_at AS savedAt
+         FROM characters WHERE account_id = ?`,
+    ),
+    characterSeat: db.prepare<[number], CharacterSeatRow>(
+      `SELECT level, hp, max_hp AS maxHp, exp, map, channel, x, y
+         FROM characters WHERE account_id = ?`,
+    ),
+    saveCharacter: db.prepare(
+      `UPDATE characters SET
+         level = ?, hp = ?, max_hp = ?, exp = ?, map = ?, channel = ?, x = ?, y = ?, saved_at = ?
+       WHERE account_id = ?`,
+    ),
   };
   return db;
 }
@@ -94,7 +160,22 @@ export function migrate(db: Db): void {
       account_id INTEGER PRIMARY KEY,
       name TEXT NOT NULL COLLATE NOCASE UNIQUE,
       look TEXT NOT NULL,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      ${CHARACTER_COLUMNS.map(([, ddl]) => ddl).join(',\n      ')}
     );
   `);
+  addMissingCharacterColumns(db);
+}
+
+/**
+ * `CREATE TABLE IF NOT EXISTS` never touches a table that already exists, so a database written
+ * before these columns were invented would throw on every query that names one: add what the live
+ * file lacks, idempotently.
+ */
+function addMissingCharacterColumns(db: Db): void {
+  const live = db.pragma('table_info(characters)') as { name: string }[];
+  const have = new Set(live.map((column) => column.name));
+  for (const [name, ddl] of CHARACTER_COLUMNS) {
+    if (!have.has(name)) db.exec(`ALTER TABLE characters ADD COLUMN ${ddl}`);
+  }
 }

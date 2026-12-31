@@ -8,6 +8,7 @@ import {
   RESPAWN_MS,
   TICK_MS,
   TICK_STATS_WINDOW,
+  AUTOSAVE_MS,
   applyExp,
   applyTouch,
   baseMaxHp,
@@ -31,6 +32,7 @@ import {
 } from '@slopstory/shared';
 import { MapState, Monster, MoveInputSchema, Player, TickStats } from './state';
 import { identityFromCookie } from './auth/routes';
+import { loadCharacter, saveCharacter, type SaveSnapshot } from './saves';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
 
@@ -53,6 +55,11 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
 
   private sims = new Map<string, TouchPlayerSim>();
   private tickSamples: number[] = [];
+
+  // sessionId → the account whose row it writes; a guest holds no key here, so it writes nothing
+  private accounts = new Map<string, number>();
+  // the tick's own clock (performance.now), so autosave shares the simulation's time and its timer
+  private saveDue = new Map<string, number>();
 
   // keyed by a stable per-kind id (`${kind}-${index}`), so a late joiner sees the same mob, not a new one
   private monsters = new Map<string, MonsterSim>();
@@ -89,11 +96,11 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     _client: Client,
     _options: unknown,
     context: AuthContext,
-  ): { handle: string; name: string; look: string } {
+  ): { handle: string; name: string; look: string; accountId: number } {
     try {
       return identityFromCookie(context.headers.get('cookie'));
     } catch {
-      return { handle: '', name: '', look: '' };
+      return { handle: '', name: '', look: '', accountId: 0 };
     }
   }
 
@@ -101,10 +108,22 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     // the cap is a game rule, so the rejection is ours to read; nothing is created for a rejected join
     if (this.state.players.size >= MAX_PLAYERS) throw new Error(MAP_IS_FULL);
 
-    const x = MAIN_WORLD.spawn.x + 40 * this.state.players.size;
+    const identity = client.auth as {
+      handle?: string;
+      name?: string;
+      look?: string;
+      accountId?: number;
+    };
+    const accountId = identity.accountId ?? 0;
+    // a standing row seats the body where it was last left, in THIS room: the row's channel is what a
+    // save wrote and a room never relocates a player across channels. loadCharacter already refused
+    // anything it could not place, so there is nothing to clamp here; no row — or a guest — is spawn.
+    const saved = accountId ? loadCharacter(accountId) : undefined;
+    const x = saved?.x ?? MAIN_WORLD.spawn.x + 40 * this.state.players.size;
+    const y = saved?.y ?? MAIN_WORLD.spawn.y;
     this.sims.set(client.sessionId, {
       x,
-      y: MAIN_WORLD.spawn.y,
+      y,
       vx: 0,
       vy: 0,
       onGround: true,
@@ -117,20 +136,19 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       attackCooldownLeftMs: 0,
       swingId: 0,
       hitThisSwing: new Set<string>(),
-      hp: baseMaxHp(), // a fresh body at level 1; the wire entry is built from the same number below
+      hp: saved?.hp ?? baseMaxHp(), // a fresh body at level 1; the wire entry is built from the same number below
       dead: false,
     });
 
     const player = new Player();
     player.x = x;
-    player.y = MAIN_WORLD.spawn.y;
+    player.y = y;
     player.vx = 0;
     player.vy = 0;
     player.facing = 1;
     player.onGround = true;
     player.anim = 'idle';
     // the one write of an identity the server read off the session; the input frame carries none of it
-    const identity = client.auth as { handle?: string; name?: string; look?: string };
     const chosen = identity.name ?? '';
     // taken is read here, at join: the room's event loop serialises joins, so no two live players share a name
     player.name =
@@ -139,16 +157,56 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.kind = chosen ? KIND_CHARACTER : KIND_GUEST;
     // the server-side fallback is what makes a hand-edited look column harmless to every client
     player.look = isLook(identity.look) ? identity.look : LOOKS[0];
-    player.maxHp = baseMaxHp();
-    player.hp = player.maxHp;
-    player.level = 1;
-    player.exp = 0;
+    player.maxHp = saved?.maxHp ?? baseMaxHp();
+    player.hp = saved?.hp ?? player.maxHp;
+    player.level = saved?.level ?? 1;
+    player.exp = saved?.exp ?? 0;
     this.state.players.set(client.sessionId, player);
+
+    if (accountId) {
+      this.accounts.set(client.sessionId, accountId);
+      this.saveDue.set(client.sessionId, performance.now() + AUTOSAVE_MS);
+    }
   }
 
   onLeave(client: Client): void {
+    // the last tick's numbers reach the file before the seat disappears; a broken save is logged, never
+    // thrown at a room that is already saying goodbye
+    try {
+      this.writeSave(client.sessionId);
+    } catch (err) {
+      console.error(
+        `[saves] leave save for account ${this.accounts.get(client.sessionId)} failed`,
+        err,
+      );
+    }
     this.sims.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
+    this.accounts.delete(client.sessionId);
+    this.saveDue.delete(client.sessionId);
+  }
+
+  /** The row's numbers, read off the server-owned sim and wire entry — never off a client frame. */
+  private snapshotOf(sim: TouchPlayerSim, player: Player): SaveSnapshot {
+    return {
+      level: player.level,
+      hp: sim.hp,
+      maxHp: player.maxHp,
+      exp: player.exp,
+      map: MAIN_WORLD.name,
+      channel: this.channel,
+      x: sim.x,
+      y: sim.y,
+    };
+  }
+
+  /** A seat with no account behind it saves nothing; the caller owns what a thrown save costs. */
+  private writeSave(sessionId: string): void {
+    const accountId = this.accounts.get(sessionId);
+    const sim = this.sims.get(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (accountId === undefined || !sim || !player) return;
+    saveCharacter(accountId, this.snapshotOf(sim, player));
   }
 
   private tick(ctx: StepContext): void {
@@ -211,6 +269,21 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       player.facing = sim.facing;
       player.onGround = sim.onGround;
       player.anim = playerAnim(sim);
+    }
+
+    // autosave rides the tick that already runs: better-sqlite3 is synchronous, so a second timer or
+    // an await here would either double-write the row or stall the simulation
+    for (const sessionId of this.accounts.keys()) {
+      const due = this.saveDue.get(sessionId);
+      if (due === undefined || now < due) continue;
+      // a save that throws costs this window, not the world: the tick carries on and so does the player
+      try {
+        this.writeSave(sessionId);
+      } catch (err) {
+        console.error(`[saves] autosave for account ${this.accounts.get(sessionId)} failed`, err);
+      }
+      // and the next due tick tries again
+      this.saveDue.set(sessionId, now + AUTOSAVE_MS);
     }
 
     for (const [id, mob] of this.monsters) {
