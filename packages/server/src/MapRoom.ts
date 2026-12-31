@@ -8,6 +8,7 @@ import {
   RESPAWN_MS,
   TICK_MS,
   TICK_STATS_WINDOW,
+  AUTOSAVE_MS,
   applyExp,
   applyTouch,
   baseMaxHp,
@@ -26,7 +27,9 @@ import {
   type TouchPlayerSim,
 } from '@slopstory/shared';
 import { MapState, Monster, MoveInputSchema, Player, TickStats } from './state';
-import { handleFromCookie } from './auth/routes';
+import { accountFromCookie } from './auth/routes';
+import { getStore } from './auth/store';
+import { loadCharacter, saveCharacter } from './saves';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
 
@@ -49,6 +52,10 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
 
   private sims = new Map<string, TouchPlayerSim>();
   private tickSamples: number[] = [];
+
+  // the save key (account id) per seated account — a guest's seat is in neither map, so it saves nothing
+  private accountIds = new Map<string, number>();
+  private saveDue = new Map<string, number>();
 
   // keyed by a stable per-kind id (`${kind}-${index}`), so a late joiner sees the same mob, not a new one
   private monsters = new Map<string, MonsterSim>();
@@ -81,11 +88,16 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   }
 
   /** A cookie we cannot read is a cookie problem, not a refusal — core drops a falsy answer as one. */
-  onAuth(_client: Client, _options: unknown, context: AuthContext): { handle: string } {
+  onAuth(
+    _client: Client,
+    _options: unknown,
+    context: AuthContext,
+  ): { handle: string; accountId: number | undefined } {
     try {
-      return { handle: handleFromCookie(context.headers.get('cookie')) ?? '' };
+      const row = accountFromCookie(context.headers.get('cookie'));
+      return { handle: row?.handle ?? '', accountId: row?.id };
     } catch {
-      return { handle: '' };
+      return { handle: '', accountId: undefined };
     }
   }
 
@@ -93,10 +105,16 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     // the cap is a game rule, so the rejection is ours to read; nothing is created for a rejected join
     if (this.state.players.size >= MAX_PLAYERS) throw new Error(MAP_IS_FULL);
 
-    const x = MAIN_WORLD.spawn.x + 40 * this.state.players.size;
+    const auth = client.auth as { handle?: string; accountId?: number } | undefined;
+    const accountId = auth?.accountId;
+    // a saved row places the seat exactly where the last one stood; loadCharacter already refused
+    // anything untrustworthy, so there is nothing to clamp here
+    const saved = accountId === undefined ? undefined : loadCharacter(getStore(), accountId);
+    const x = saved?.x ?? MAIN_WORLD.spawn.x + 40 * this.state.players.size;
+    const y = saved?.y ?? MAIN_WORLD.spawn.y;
     this.sims.set(client.sessionId, {
       x,
-      y: MAIN_WORLD.spawn.y,
+      y,
       vx: 0,
       vy: 0,
       onGround: true,
@@ -109,13 +127,13 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       attackCooldownLeftMs: 0,
       swingId: 0,
       hitThisSwing: new Set<string>(),
-      hp: baseMaxHp(), // a fresh body at level 1; the wire entry is built from the same number below
+      hp: saved?.hp ?? baseMaxHp(), // a fresh body at level 1; the wire entry is built from the same number below
       dead: false,
     });
 
     const player = new Player();
     player.x = x;
-    player.y = MAIN_WORLD.spawn.y;
+    player.y = y;
     player.vx = 0;
     player.vy = 0;
     player.facing = 1;
@@ -127,16 +145,44 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     );
     // the one write of an identity the server read off the session; the input frame carries no name
     player.handle = (client.auth as { handle?: string } | undefined)?.handle ?? '';
-    player.maxHp = baseMaxHp();
-    player.hp = player.maxHp;
-    player.level = 1;
-    player.exp = 0;
+    player.maxHp = saved?.maxHp ?? baseMaxHp();
+    player.hp = saved?.hp ?? player.maxHp;
+    player.level = saved?.level ?? 1;
+    player.exp = saved?.exp ?? 0;
     this.state.players.set(client.sessionId, player);
+
+    if (accountId !== undefined) {
+      this.accountIds.set(client.sessionId, accountId);
+      // the tick's own clock is performance.now, so the first autosave lands one AUTOSAVE_MS after the seat
+      this.saveDue.set(client.sessionId, performance.now() + AUTOSAVE_MS);
+    }
   }
 
   onLeave(client: Client): void {
+    const accountId = this.accountIds.get(client.sessionId);
+    const sim = this.sims.get(client.sessionId);
+    const player = this.state.players.get(client.sessionId);
+    // write the last tick's values before the seat disappears; a failed save must never break the leave
+    if (accountId !== undefined && sim && player) {
+      try {
+        saveCharacter(getStore(), accountId, {
+          level: player.level,
+          hp: player.hp,
+          maxHp: player.maxHp,
+          exp: player.exp,
+          map: MAIN_WORLD.name,
+          channel: this.channel,
+          x: sim.x,
+          y: sim.y,
+        });
+      } catch {
+        // the row keeps what the tick last wrote
+      }
+    }
     this.sims.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
+    this.accountIds.delete(client.sessionId);
+    this.saveDue.delete(client.sessionId);
   }
 
   private tick(ctx: StepContext): void {
@@ -199,6 +245,30 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       player.facing = sim.facing;
       player.onGround = sim.onGround;
       player.anim = playerAnim(sim);
+    }
+
+    // autosave: synchronous better-sqlite3 inside the tick — an await here would stall the simulation
+    for (const [sessionId, accountId] of this.accountIds) {
+      const due = this.saveDue.get(sessionId);
+      if (due === undefined || now < due) continue;
+      const sim = this.sims.get(sessionId);
+      const player = this.state.players.get(sessionId);
+      if (!sim || !player) continue;
+      try {
+        saveCharacter(getStore(), accountId, {
+          level: player.level,
+          hp: player.hp,
+          maxHp: player.maxHp,
+          exp: player.exp,
+          map: MAIN_WORLD.name,
+          channel: this.channel,
+          x: sim.x,
+          y: sim.y,
+        });
+      } catch {
+        // a failed write costs this window, not the world; the next due tick retries
+      }
+      this.saveDue.set(sessionId, now + AUTOSAVE_MS);
     }
 
     for (const [id, mob] of this.monsters) {
