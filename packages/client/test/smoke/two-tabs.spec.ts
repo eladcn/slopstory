@@ -2213,6 +2213,17 @@ it('a fresh account walks the gate, names its character and enters the world thr
   // look, Enter to go in (the Enter the dialog answers from a focused card)
   await tab.page.keyboard.press('Tab');
   await tab.page.keyboard.press('ArrowRight');
+  // the arrow's own evidence, read before Enter: the Chosen mark and the preview are on the second look
+  await poll(
+    () =>
+      tab.page.evaluate(() => [
+        document.querySelector('.look--checked .look__name')?.textContent ?? '',
+        document.querySelector('.cc-well .sprite')?.className ?? '',
+      ]),
+    ([lookName, spriteClass]) =>
+      lookName === 'Vesper' && spriteClass === 'sprite sprite-hero--idle_0 sprite--look-2',
+    'the arrow key to move the Chosen mark and the preview to the second look',
+  );
   await tab.page.keyboard.press('Enter');
 
   // the POST 201 was the only thing that could start the world; MapRoom draws the names it deals

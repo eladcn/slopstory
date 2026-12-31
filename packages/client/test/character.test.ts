@@ -245,6 +245,23 @@ describe('character creation', () => {
     m.creation.unmount();
   });
 
+  // an arrow key moves a native radio group by firing `change` and never `click`, so this case
+  // dispatches only the event the keyboard fires and the pointer's arm cannot be what satisfies it
+  it("moves the Chosen mark and the preview with the arrow key's own change event", () => {
+    const m = mount(() => response({}, 500));
+    const second = radios(m)[1]!;
+    const before = m.root.querySelector<HTMLElement>('.look--checked')!;
+
+    second.checked = true; // what the arrow does natively: checkedness moves before the event fires
+    second.dispatchEvent(new m.dom.window.Event('change', { bubbles: true }));
+
+    expect(m.root.querySelector<HTMLElement>('.look--checked')).not.toBe(before);
+    expect(m.root.querySelector<HTMLElement>('.look--checked')).toBe(second.closest('.look'));
+    expect(previewSprite(m).className).toBe('sprite sprite-hero--idle_0 sprite--look-2');
+    expect(radios(m).filter((r) => r.checked)).toEqual([second]);
+    m.creation.unmount();
+  });
+
   it('is one native radio group with a name, four labelled cards and one checked', () => {
     const m = mount(() => response({}, 500));
 
