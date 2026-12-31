@@ -1,9 +1,13 @@
 import { type Room } from '@colyseus/sdk';
 import {
   ANNOUNCE_LIFETIME_MS,
+  GUEST_KIND_WORD,
+  KIND_GUEST,
+  LOOKS,
   MAX_PLAYERS,
   VIEWPORT_H,
   expToNext,
+  type Look,
   type WorldTheme,
 } from '@slopstory/shared';
 import { loopPoints, type AudioEngine } from './audio';
@@ -17,6 +21,8 @@ export interface RosterPlayer {
   id: string;
   name: string;
   local: boolean;
+  kind: string;
+  look: string;
 }
 
 /** The player's own progression numbers — only ever written from a server state change. */
@@ -247,10 +253,18 @@ interface WireRoom {
   state?: {
     players?: {
       has(id: string): boolean;
-      get(id: string): { name: string; handle: string } | undefined;
+      get(id: string): { name: string; handle: string; kind: string; look: string } | undefined;
       forEach(
         cb: (
-          player: { name: string; level: number; exp: number; hp: number; maxHp: number },
+          player: {
+            name: string;
+            level: number;
+            exp: number;
+            hp: number;
+            maxHp: number;
+            kind: string;
+            look: string;
+          },
           id: string,
         ) => void,
       ): void;
@@ -331,13 +345,31 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   }
   hint.hidden = hintHidden;
 
+  /**
+   * One rule for both swatches: a guest wears the seat's plain avatar token, a character wears its
+   * own tunic — the token name, never `tokenColor()`, so the sheet stays authoritative at paint time.
+   */
+  function swatchColor(player: RosterPlayer): string {
+    if (player.kind === KIND_GUEST) return `var(--avatar-${player.local ? 'local' : 'remote'})`;
+    return `var(--hero-look-${Math.max(1, LOOKS.indexOf(player.look as Look) + 1)}-tunic)`;
+  }
+
   function row(player: RosterPlayer): HTMLElement {
     const el = doc.createElement('span');
     el.className = player.local ? 'roster__row roster__row--you' : 'roster__row';
     const swatch = doc.createElement('span');
     swatch.className = 'roster__swatch';
-    swatch.style.background = `var(--avatar-${player.local ? 'local' : 'remote'})`;
-    el.append(swatch, doc.createTextNode(player.local ? `${player.name} · You` : player.name));
+    swatch.style.background = swatchColor(player);
+    el.append(swatch, doc.createTextNode(player.name));
+    if (player.kind === KIND_GUEST) {
+      // the sheet owns the word's muted ink through .nametag__kind; nothing is set on the node
+      const word = doc.createElement('span');
+      word.className = 'nametag__kind';
+      word.textContent = ` ${GUEST_KIND_WORD}`;
+      el.append(word);
+    }
+    // ` · You` stays last: readers of the local row anchor on that suffix
+    if (player.local) el.append(doc.createTextNode(' · You'));
     return el;
   }
 
@@ -361,7 +393,7 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   }
 
   function setRoster(players: RosterPlayer[]): void {
-    const key = players.map((p) => `${p.id}:${p.name}:${p.local}`).join('|');
+    const key = players.map((p) => `${p.id}:${p.name}:${p.local}:${p.kind}:${p.look}`).join('|');
     if (key === rosterKey) return; // the live region speaks once per real change, never per frame
     rosterKey = key;
     rosterCount = players.length;
@@ -377,7 +409,7 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     if (me) {
       const swatch = doc.createElement('span');
       swatch.className = 'roster__swatch';
-      swatch.style.background = 'var(--avatar-local)';
+      swatch.style.background = swatchColor(me);
       meRow.replaceChildren(swatch, doc.createTextNode(me.name));
     }
   }
@@ -715,7 +747,13 @@ export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
     const roster: RosterPlayer[] = [];
     let self: SelfStats | undefined;
     players.forEach((player, id) => {
-      roster.push({ id, name: player.name, local: id === target.sessionId });
+      roster.push({
+        id,
+        name: player.name,
+        local: id === target.sessionId,
+        kind: player.kind,
+        look: player.look,
+      });
       if (id !== target.sessionId) return;
       self = { level: player.level, exp: player.exp, hp: player.hp, maxHp: player.maxHp };
     });

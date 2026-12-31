@@ -34,13 +34,22 @@ function parseCookies(header: string | null | undefined): Record<string, string>
 }
 
 /**
- * The signed-in handle behind a raw `Cookie` header value — the same lookup `/auth/me` runs, off the
- * header string the websocket upgrade carries as well as the HTTP request. `undefined` is a guest.
+ * The signed-in identity behind a raw `Cookie` header value — the handle the pill wears plus the
+ * character the world calls them by. A guest, a stale cookie and an account without a character row
+ * all answer the empty triple: nobody is refused for a cookie problem.
  */
-export function handleFromCookie(header: string | null | undefined): string | undefined {
+export function identityFromCookie(header: string | null | undefined): {
+  handle: string;
+  name: string;
+  look: string;
+} {
+  const empty = { handle: '', name: '', look: '' };
   const token = parseCookies(header)[COOKIE];
-  if (!token) return undefined;
-  return statements().handleByToken.get(tokenHash(token))?.handle;
+  if (!token) return empty;
+  const account = statements().handleByToken.get(tokenHash(token));
+  if (!account) return empty;
+  const character = statements().characterByAccount.get(account.id);
+  return { handle: account.handle, name: character?.name ?? '', look: character?.look ?? '' };
 }
 
 function sessionCookie(token: string, maxAge = MAX_AGE): string {

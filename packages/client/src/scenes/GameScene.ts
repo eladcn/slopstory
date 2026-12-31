@@ -14,7 +14,7 @@ import Phaser from 'phaser';
 import { audioEngine, loopPoints, type AudioEngine } from '../audio';
 import { mountChannelList, type ChannelList } from '../channels';
 import { createHud, type Hud, type MobBar, syncSound, wireRoom, wireSound } from '../hud';
-import { tagLook, tagSeat, type TagLook } from '../nametag';
+import { kindWord, tagIdentity, tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
 import { installDevtools, type DevtoolTexture } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
@@ -26,6 +26,8 @@ interface NetPlayer {
   facing: number;
   anim: string;
   name: string;
+  kind: string;
+  look: string;
   level: number;
   exp: number;
   hp: number;
@@ -44,6 +46,8 @@ interface NetMonster {
 interface Avatar {
   sprite: Phaser.GameObjects.Sprite;
   tag: Phaser.GameObjects.Text;
+  /** the guest's word, a second node beside the name: Phaser 4.3 has no rich text for two colours on one body */
+  kind?: Phaser.GameObjects.Text;
 }
 
 /** The first join answers with the list for one refusal only: the room's own cap, said in its own words. */
@@ -185,6 +189,7 @@ export class GameScene extends Phaser.Scene {
     for (const avatar of this.sprites.values()) {
       avatar.sprite.destroy();
       avatar.tag.destroy();
+      avatar.kind?.destroy();
     }
     this.sprites.clear();
     for (const sprite of this.mobSprites.values()) sprite.destroy();
@@ -374,7 +379,7 @@ export class GameScene extends Phaser.Scene {
       // rotating takes the box's height off the vertical, so the centre drops by half the difference:
       // the lying body's underside stays on the same baseline the standing feet occupied
       const centerY = deadPose ? pos.y + PLAYER_H - PLAYER_W / 2 : pos.y + PLAYER_H / 2;
-      const look = local ? this.tagLooks.local : this.tagLooks.remote;
+      const look = this.tagLooks[tagIdentity(player.kind, local)];
       // the tag reads the same state entry as the body: the server's name, never a local guess or the sessionId
       const seat = tagSeat(player.name, pos.x, pos.y, look.gap);
       let avatar = this.sprites.get(key);
@@ -398,8 +403,33 @@ export class GameScene extends Phaser.Scene {
       avatar.sprite.setTexture(texture);
       avatar.sprite.setRotation(deadPose ? Math.PI / 2 : 0);
       avatar.sprite.setFlipX(facing < 0);
-      avatar.tag.setPosition(seat.x, seat.y);
       avatar.tag.setText(seat.text);
+      const word = kindWord(player.kind);
+      if (word && !avatar.kind) {
+        avatar.kind = this.add
+          .text(seat.x, seat.y, word, {
+            fontFamily: look.fontFamily,
+            fontSize: look.fontSize,
+            color: look.kindColor,
+          })
+          .setOrigin(1, 1)
+          .setDepth(1) // above every body, like the name
+          .setStroke(look.strokeColor, look.strokeThickness)
+          .setShadow(look.shadowOffset, look.shadowOffset, look.shadowColor, 0);
+      } else if (!word && avatar.kind) {
+        avatar.kind.destroy();
+        avatar.kind = undefined;
+      }
+      if (avatar.kind && word) {
+        // both nodes right-edge-anchored so the pair, not the name alone, stays centred on the seat
+        avatar.tag.setOrigin(1, 1);
+        const pairRight = seat.x + (avatar.tag.width + avatar.kind.width) / 2;
+        avatar.tag.setPosition(pairRight - avatar.kind.width, seat.y);
+        avatar.kind.setPosition(pairRight, seat.y);
+      } else {
+        avatar.tag.setOrigin(0.5, 1);
+        avatar.tag.setPosition(seat.x, seat.y);
+      }
       // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it
       if (local) {
         this.hud.updateSelf(player);
@@ -411,6 +441,7 @@ export class GameScene extends Phaser.Scene {
       if (live.has(key)) continue;
       avatar.sprite.destroy();
       avatar.tag.destroy();
+      avatar.kind?.destroy();
       this.sprites.delete(key);
     }
 

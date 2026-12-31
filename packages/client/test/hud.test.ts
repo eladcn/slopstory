@@ -6,6 +6,9 @@ import {
   ANNOUNCE_LIFETIME_MS,
   HP_BASE,
   HP_PER_LEVEL,
+  KIND_CHARACTER,
+  KIND_GUEST,
+  LOOKS,
   MAIN_WORLD,
   MAX_PLAYERS,
   PLAYER_NAMES,
@@ -29,8 +32,10 @@ const { Client } = await import('@colyseus/sdk');
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const tokensCss = readFileSync(path.join(repoRoot, 'design/system/tokens.css'), 'utf8');
 const ORIGIN = 'http://localhost:2567'; // the address the design's callout quotes
-const PIP = `${PLAYER_NAMES[0]} · You`;
 const JO = PLAYER_NAMES[1]!;
+// a guest row is the dealt name, the WORD Guest, and ` · You` last on the seat's own row
+const GUEST_YOU = `${PLAYER_NAMES[0]} · Guest · You`;
+const GUEST_PEER = `${JO} · Guest`;
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const text = (el: Element | null | undefined): string => el?.textContent ?? '';
@@ -341,7 +346,8 @@ describe('game HUD', () => {
     );
     expect(Date.now() - peerJoinedAt).toBeLessThan(1000);
 
-    expect(rosterRows(root).map(text)).toEqual([PIP, JO]);
+    // a guest seat is marked in words: the dealt name, the WORD Guest, and ` · You` last on own row
+    expect(rosterRows(root).map(text)).toEqual([GUEST_YOU, GUEST_PEER]);
     expect(rosterRows(root)[0]?.querySelector('.roster__swatch')).toBeTruthy();
     expect(rosterRows(root)[0]?.className).toBe('roster__row roster__row--you');
     expect(text(root.querySelector('.hud-me .roster__row'))).toBe(PLAYER_NAMES[0]);
@@ -354,8 +360,14 @@ describe('game HUD', () => {
     const row = rosterRows(root)[0];
     const label = root.querySelector('.hud-right .label:not(.skeleton)');
     const same = [
-      { id: a.sessionId, name: PLAYER_NAMES[0]!, local: true },
-      { id: b.sessionId, name: JO, local: false },
+      {
+        id: a.sessionId,
+        name: PLAYER_NAMES[0]!,
+        local: true,
+        kind: KIND_GUEST,
+        look: LOOKS[0],
+      },
+      { id: b.sessionId, name: JO, local: false, kind: KIND_GUEST, look: LOOKS[0] },
     ];
     hud.setRoster(same);
     hud.setRoster(same);
@@ -379,7 +391,7 @@ describe('game HUD', () => {
     await until('the roster to shrink', () => rosterRows(root).length === 1, 1000);
 
     expect(rosterLabel(root)).toBe(`Players 1/${MAX_PLAYERS}`);
-    expect(rosterRows(root).map(text)).toEqual([PIP]);
+    expect(rosterRows(root).map(text)).toEqual([GUEST_YOU]);
     expect(Date.now() - started).toBeLessThan(1000);
 
     unwire();
@@ -501,7 +513,7 @@ describe('game HUD', () => {
     expect(root.querySelector<HTMLElement>('.hud-right .panel')?.hidden).toBe(true);
     // the roster keeps its last names while the world is held, it only goes quiet
     expect(rosterLabel(root)).toBe(`Players 2/${MAX_PLAYERS}`);
-    expect(rosterRows(root).map(text)).toEqual([PIP, JO]);
+    expect(rosterRows(root).map(text)).toEqual([GUEST_YOU, GUEST_PEER]);
     expect(pillAtDrop).toBe('Reconnecting');
     expect(text(dialog.querySelector('.hud-map__name'))).toBe('Lost connection');
     expect(text(dialog.querySelector('div:not(.hud-map__name)'))).toContain(MAIN_WORLD.name);
@@ -638,12 +650,12 @@ describe('game HUD', () => {
     const dealt = raw(guest, guest.sessionId)!.name;
     expect(PLAYER_NAMES).toContain(dealt);
     expect(text(other.root.querySelector('.hud-me .roster__row'))).toBe(dealt);
-    expect(rosterRows(other.root).map(text)).toContain(`${dealt} · You`);
+    expect(rosterRows(other.root).map(text)).toContain(`${dealt} · Guest · You`);
 
     // and the signed-in tab reads its own name the same way, handle only in the pill
     await until('both seats in the signed-in roster', () => rosterRows(own.root).length === 2);
     expect(rosterRows(own.root).map(text)).toContain(
-      `${raw(signedIn, signedIn.sessionId)!.name} · You`,
+      `${raw(signedIn, signedIn.sessionId)!.name} · Guest · You`,
     );
 
     unwireOwn();
@@ -1055,6 +1067,76 @@ describe('game HUD', () => {
       expect(column(m.root)).not.toBeNull();
       m.hud.destroy();
     });
+  });
+});
+
+describe('the chosen name and the guest word', () => {
+  const swatchAt = (root: HTMLElement, which: number): HTMLElement =>
+    rosterRows(root)[which]!.querySelector<HTMLElement>('.roster__swatch')!;
+
+  it("wears each character its own look's tunic token, and the row text byte for byte as before", () => {
+    const { root, hud } = mount();
+    hud.setRoster([
+      { id: 'stranger', name: 'Vesperine', local: false, kind: KIND_CHARACTER, look: 'Vesper' },
+      { id: 'mine', name: 'Odo', local: true, kind: KIND_CHARACTER, look: 'Ember' },
+    ]);
+
+    // one call, two bodies, two looks: each swatch wears its own tunic, by token name, never a value
+    expect(swatchAt(root, 0)!.style.background).toBe('var(--hero-look-2-tunic)');
+    expect(swatchAt(root, 1)!.style.background).toBe('var(--hero-look-3-tunic)');
+    expect(tokensCss).toContain('--hero-look-2-tunic:');
+    expect(tokensCss).toContain('--hero-look-3-tunic:');
+    // the strip's own row answers the same one rule
+    expect(strip(root).querySelector<HTMLElement>('.roster__swatch')!.style.background).toBe(
+      'var(--hero-look-3-tunic)',
+    );
+
+    // a character says nothing about its kind: the row text is what it always was
+    expect(rosterRows(root).map(text)).toEqual(['Vesperine', 'Odo · You']);
+    expect(rosterLabel(root)).toBe(`Players 2/${MAX_PLAYERS}`); // both counted, whatever they are
+
+    hud.destroy();
+  });
+
+  it('marks a guest with the word in a .nametag__kind span the class owns, and keeps the seat token', () => {
+    const { root, hud } = mount();
+    hud.setRoster([
+      { id: 'mine', name: 'Nim', local: true, kind: KIND_GUEST, look: LOOKS[0] },
+      { id: 'stranger', name: 'Tuk', local: false, kind: KIND_GUEST, look: LOOKS[0] },
+    ]);
+
+    const [mine, stranger] = rosterRows(root);
+    expect(text(stranger!)).toBe('Tuk · Guest');
+    expect(text(mine!)).toBe('Nim · Guest · You'); // the word before the local marker, never after
+    expect(mine!.textContent?.endsWith(' · You')).toBe(true);
+
+    const word = mine!.querySelector<HTMLElement>('.nametag__kind')!;
+    expect(word).not.toBeNull();
+    expect(word.textContent).toBe(' · Guest'); // the leading space makes the row read `Nim · Guest`
+    expect(word.style.color).toBe(''); // the class owns the colour, never the node
+    expect(mine!.querySelector('button, [href], input, [tabindex]')).toBeNull(); // a word, not a control
+
+    // a guest keeps the plain seat tokens: own row local, a stranger remote
+    expect(swatchAt(root, 0)!.style.background).toBe('var(--avatar-local)');
+    expect(swatchAt(root, 1)!.style.background).toBe('var(--avatar-remote)');
+
+    hud.destroy();
+  });
+
+  it('re-speaks when a look changes and stays silent on an identical frame', () => {
+    const { root, hud } = mount();
+    const ember = { id: 'one', name: 'Ash', local: false, kind: KIND_CHARACTER, look: 'Ember' };
+    hud.setRoster([ember]);
+    const row = rosterRows(root)[0];
+
+    hud.setRoster([{ ...ember }]); // an idle frame with the same numbers writes no node
+    expect(rosterRows(root)[0]).toBe(row);
+
+    hud.setRoster([{ ...ember, look: 'Ash' }]); // the look is part of who the seat is
+    expect(rosterRows(root)[0]).not.toBe(row);
+    expect(swatchAt(root, 0)!.style.background).toBe('var(--hero-look-4-tunic)');
+
+    hud.destroy();
   });
 });
 

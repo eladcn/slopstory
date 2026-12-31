@@ -11,7 +11,11 @@ import {
   applyExp,
   applyTouch,
   baseMaxHp,
+  isLook,
   kindOfMonsterId,
+  KIND_CHARACTER,
+  KIND_GUEST,
+  LOOKS,
   pickPlayerName,
   playerAnim,
   respawnMonster,
@@ -26,7 +30,7 @@ import {
   type TouchPlayerSim,
 } from '@slopstory/shared';
 import { MapState, Monster, MoveInputSchema, Player, TickStats } from './state';
-import { handleFromCookie } from './auth/routes';
+import { identityFromCookie } from './auth/routes';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
 
@@ -81,11 +85,15 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
   }
 
   /** A cookie we cannot read is a cookie problem, not a refusal — core drops a falsy answer as one. */
-  onAuth(_client: Client, _options: unknown, context: AuthContext): { handle: string } {
+  onAuth(
+    _client: Client,
+    _options: unknown,
+    context: AuthContext,
+  ): { handle: string; name: string; look: string } {
     try {
-      return { handle: handleFromCookie(context.headers.get('cookie')) ?? '' };
+      return identityFromCookie(context.headers.get('cookie'));
     } catch {
-      return { handle: '' };
+      return { handle: '', name: '', look: '' };
     }
   }
 
@@ -121,12 +129,16 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.facing = 1;
     player.onGround = true;
     player.anim = 'idle';
+    // the one write of an identity the server read off the session; the input frame carries none of it
+    const identity = client.auth as { handle?: string; name?: string; look?: string };
+    const chosen = identity.name ?? '';
     // taken is read here, at join: the room's event loop serialises joins, so no two live players share a name
-    player.name = pickPlayerName(
-      new Set([...this.state.players.values()].map((live) => live.name)),
-    );
-    // the one write of an identity the server read off the session; the input frame carries no name
-    player.handle = (client.auth as { handle?: string } | undefined)?.handle ?? '';
+    player.name =
+      chosen || pickPlayerName(new Set([...this.state.players.values()].map((live) => live.name)));
+    player.handle = identity.handle ?? '';
+    player.kind = chosen ? KIND_CHARACTER : KIND_GUEST;
+    // the server-side fallback is what makes a hand-edited look column harmless to every client
+    player.look = isLook(identity.look) ? identity.look : LOOKS[0];
     player.maxHp = baseMaxHp();
     player.hp = player.maxHp;
     player.level = 1;
