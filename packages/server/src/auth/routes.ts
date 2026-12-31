@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import express from 'express';
 import {
   LOOK_INVALID,
+  MAIN_WORLD,
+  MAX_CHANNELS,
   NAME_TAKEN,
   isLook,
   normalizeCharacterName,
@@ -12,6 +14,7 @@ import {
 } from '@slopstory/shared';
 import { passwordHash, passwordVerify } from './passwords';
 import { statements, type SessionAccountRow } from './store';
+import { characterSummary, saveCharacter } from '../saves';
 import { allow } from './throttle';
 
 const COOKIE = 'slop_session';
@@ -34,22 +37,29 @@ function parseCookies(header: string | null | undefined): Record<string, string>
 }
 
 /**
- * The signed-in identity behind a raw `Cookie` header value — the handle the pill wears plus the
- * character the world calls them by. A guest, a stale cookie and an account without a character row
- * all answer the empty triple: nobody is refused for a cookie problem.
+ * The ONE cookie-to-account read: the handle the pill wears, the character the world calls them by,
+ * and the account id the saved numbers are keyed on. A guest, a stale cookie and an account without
+ * a character row all answer the empty quadruple — `accountId` 0 — so nobody is refused for a cookie
+ * problem and no caller resolves a cookie a second way.
  */
 export function identityFromCookie(header: string | null | undefined): {
   handle: string;
   name: string;
   look: string;
+  accountId: number;
 } {
-  const empty = { handle: '', name: '', look: '' };
+  const empty = { handle: '', name: '', look: '', accountId: 0 };
   const token = parseCookies(header)[COOKIE];
   if (!token) return empty;
   const account = statements().handleByToken.get(tokenHash(token));
   if (!account) return empty;
   const character = statements().characterByAccount.get(account.id);
-  return { handle: account.handle, name: character?.name ?? '', look: character?.look ?? '' };
+  return {
+    handle: account.handle,
+    name: character?.name ?? '',
+    look: character?.look ?? '',
+    accountId: account.id,
+  };
 }
 
 function sessionCookie(token: string, maxAge = MAX_AGE): string {
@@ -134,6 +144,34 @@ export function createAuthRouter(): express.Router {
     res.setHeader('Set-Cookie', sessionCookie(token)).status(200).json({ handle: row.handle });
   });
 
+  // The client never holds the save key, so this is the one HTTP door to a row's numbers and it is
+  // checked field by field first — the same shape #69's 400 for a bad name took.
+  router.post('/save', (req, res) => {
+    const account = accountOf(req);
+    if (!account) {
+      res.status(401).json({});
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const refusal = saveRefusal(body);
+    if (refusal) {
+      res.status(400).json({ error: refusal });
+      return;
+    }
+    // the refusal above is the validator; these casts only restate what it already accepted
+    saveCharacter(account.id, {
+      level: body.level as number,
+      hp: body.hp as number,
+      maxHp: body.maxHp as number,
+      exp: body.exp as number,
+      map: body.map as string,
+      channel: body.channel as number,
+      x: body.x as number,
+      y: body.y as number,
+    });
+    res.status(204).end();
+  });
+
   router.post('/logout', (req, res) => {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     if (token) statements().deleteSession.run(tokenHash(token));
@@ -158,6 +196,33 @@ function accountOf(req: express.Request): SessionAccountRow | undefined {
   return token ? statements().handleByToken.get(tokenHash(token)) : undefined;
 }
 
+const NUMBERS_INVALID = 'Level, hp, max HP and EXP must be numbers of 0 or more';
+const CHANNEL_INVALID = `Choose one of the ${MAX_CHANNELS} channels`;
+const OFF_MAP = 'That place is off the map';
+const UNKNOWN_MAP = 'No such world';
+
+const aNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+const notNegative = (value: unknown): value is number => aNumber(value) && value >= 0;
+const onTheMap = (value: unknown, limit: number): value is number =>
+  notNegative(value) && value <= limit;
+
+/** Field by field, so a body that cannot be trusted writes nothing at all. */
+function saveRefusal(body: Record<string, unknown>): string | undefined {
+  if (body.map !== MAIN_WORLD.name) return UNKNOWN_MAP;
+  if (
+    !notNegative(body.level) ||
+    !notNegative(body.hp) ||
+    !notNegative(body.maxHp) ||
+    !notNegative(body.exp)
+  )
+    return NUMBERS_INVALID;
+  if (!aNumber(body.channel) || !Number.isInteger(body.channel)) return CHANNEL_INVALID;
+  if (body.channel < 1 || body.channel > MAX_CHANNELS) return CHANNEL_INVALID;
+  if (!onTheMap(body.x, MAIN_WORLD.width) || !onTheMap(body.y, MAIN_WORLD.height)) return OFF_MAP;
+  return undefined;
+}
+
 export function createCharacterRouter(): express.Router {
   const router = express.Router();
   router.use(express.json());
@@ -168,13 +233,13 @@ export function createCharacterRouter(): express.Router {
       res.status(401).json({});
       return;
     }
-    const character = statements().characterByAccount.get(account.id);
+    const character = characterSummary(account.id);
     if (!character) {
       // 404 is a real state, not a failure: it is what puts the gate on the Create screen.
       res.status(404).json({});
       return;
     }
-    res.status(200).json({ name: character.name, look: character.look });
+    res.status(200).json(character);
   });
 
   router.post('/', (req, res) => {
@@ -205,7 +270,8 @@ export function createCharacterRouter(): express.Router {
     }
     const stored = normalizeCharacterName(name);
     try {
-      statements().insertCharacter.run(account.id, stored, look, Date.now());
+      const now = Date.now();
+      statements().insertCharacter.run(account.id, stored, look, now, now);
     } catch (err) {
       const code = (err as { code?: string }).code;
       // PRIMARYKEY is an account that already holds its one character — the same refusal.

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { CHARACTER_NAME_INVALID, LOOK_INVALID } from '@slopstory/shared';
+import { CHARACTER_NAME_INVALID, LOOK_INVALID, MAIN_WORLD, baseMaxHp } from '@slopstory/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getStore, statements } from '../src/auth/store';
 import { MoveInputSchema } from '../src/state';
@@ -29,6 +29,19 @@ function get(base: string, route: string, cookie?: string): Promise<Response> {
 }
 
 const held = (token: string): string => `slop_session=${token}`;
+
+/** The nine fields #73 added to the 200 body: the pair the row always had, plus the saved numbers. */
+const characterBody = (name: string, look: string): Record<string, unknown> => ({
+  name,
+  look,
+  level: 1,
+  hp: baseMaxHp(),
+  maxHp: baseMaxHp(),
+  exp: 0,
+  map: MAIN_WORLD.name,
+  channel: 1,
+  savedAt: expect.any(Number),
+});
 
 function issuedToken(res: Response): string {
   const raw = res.headers.get('set-cookie') ?? '';
@@ -69,7 +82,19 @@ describe('character creation', () => {
 
     const fetched = await get(base, '/character', cookie);
     expect(fetched.status).toBe(200);
-    expect(await fetched.json()).toEqual({ name: 'Pip', look: 'Hollow' });
+    const body = (await fetched.json()) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual([
+      'channel',
+      'exp',
+      'hp',
+      'level',
+      'look',
+      'map',
+      'maxHp',
+      'name',
+      'savedAt',
+    ]);
+    expect(body).toEqual(characterBody('Pip', 'Hollow'));
   });
 
   it('refuses a name that is already one, and a second character for the same account', async () => {
@@ -89,7 +114,7 @@ describe('character creation', () => {
     // whatever the re-POST sent, nothing changed
     const still = await get(base, '/character', cookie);
     expect(still.status).toBe(200);
-    expect(await still.json()).toEqual({ name: 'Pip', look: 'Hollow' });
+    expect(await still.json()).toEqual(characterBody('Pip', 'Hollow'));
   });
 
   it('refuses a bad name or a bad look with the shared copy', async () => {

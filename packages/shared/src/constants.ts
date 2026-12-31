@@ -40,6 +40,9 @@ export const TOUCH_DAMAGE = 10; // six touches kill a fresh level-1 player — a
 export const HURT_INVULN_MS = 1000; // a beat after each touch before the next one lands, so contact drains in steps
 export const RESPAWN_MS = 2500; // how long a body lies flat before it stands again at spawn
 
+// saves: the room writes a signed-in seat's numbers on the clock of the tick it already runs
+export const AUTOSAVE_MS = 5000; // the most progress a closed tab can lose; the tick is the only writer
+
 // sound: design/sound/ allows exactly one volume knob and one seam window, both owned here
 export const MASTER_VOLUME = 0.6; // the level every sound plays through, so no scene or file picks its own
 export const SOUND_FADE_MS = 400; // the window cut off the end of a map's theme for its loop seam
