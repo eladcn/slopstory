@@ -13,11 +13,15 @@ import {
   ATTACK_DAMAGE,
   CLIMB_SPEED,
   ENGAGED_MOB_MS,
+  EXP_BASE,
   expToNext,
   GUEST_KIND_WORD,
   HP_BASE,
   HP_PER_LEVEL,
+  HURT_INVULN_MS,
   MAIN_WORLD,
+  maxHpForLevel,
+  MAX_LEVEL,
   MAX_CHANNELS,
   MAX_PLAYERS,
   MONSTER_KINDS,
@@ -30,6 +34,7 @@ import {
   RESPAWN_MS,
   RUN_SPEED,
   TICK_MS,
+  TOUCH_DAMAGE,
   VIEWPORT_W,
 } from '@slopstory/shared';
 import { loopPoints } from '../../src/audio';
@@ -1648,6 +1653,517 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
     `[kill-and-respawn] killed again in ${fighter.presses} presses and it left both tabs`,
   );
 }, 240_000);
+
+// ---------------------------------------------------------------------------
+// The whole loop in one run: a mob patrols under both tabs, one tab kills it, the kill pays EXP and a
+// level, the mob walks its patrol again, the same tab stands in it until it is laid flat, and the body
+// stands whole at spawn. Every number is a `__slop` read from the tab that reads it — never the server's
+// own state — and every arithmetic claim is `@slopstory/shared`'s, never a literal typed here. The
+// number-checking is lifted into `checkLoop` so the observation this run records can be handed back with
+// one constant deliberately wrong; the two cases after this one do exactly that, opening no page.
+// ---------------------------------------------------------------------------
+
+/** The four progression numbers the wire carries for a seat, as src/devtools.ts reads them. */
+interface SeatNumbers {
+  level: number;
+  exp: number;
+  maxHp: number;
+  hp: number;
+}
+/** This tab's own seat: the same four, plus the one death signal the schema allows (anim === 'dead'). */
+interface SeatSelf extends SeatNumbers {
+  dead: boolean;
+}
+
+/** The numbers the loop is owed. One object so a perturbation is a spread, not an edit. */
+interface LoopNumbers {
+  attackDamage: number; // ATTACK_DAMAGE
+  mobHp: number; // MONSTER_KINDS.slime.hp
+  expPerKill: number; // MONSTER_KINDS.slime.exp
+  expBase: number; // EXP_BASE (level n needs EXP_BASE * n)
+  touchDamage: number; // TOUCH_DAMAGE
+  respawnMs: number; // RESPAWN_MS
+  hpBase: number; // HP_BASE
+  hpPerLevel: number; // HP_PER_LEVEL
+}
+
+interface LoopObservation {
+  /** the mob hp the witness tab read, in order, one per confirmed swing; 0 is the delete */
+  mobHpSteps: number[];
+  /** what both tabs agreed the hitter's numbers were once it stood whole with the award */
+  kill: { level: number; exp: number; maxHp: number; hp: number };
+  /** the player hp this tab read while standing in the mob, distinct and descending to 0 */
+  hpSteps: number[];
+  /** self().hp and self().maxHp the moment it stood again */
+  respawnedHp: number;
+  respawnedMaxHp: number;
+}
+
+/** The ruled slack over the loop's own summed clocks (item #76 criterion 4). */
+const LOOP_SLACK_MS = 60_000;
+
+const REAL_LOOP: LoopNumbers = {
+  attackDamage: ATTACK_DAMAGE,
+  mobHp: KIND.hp,
+  expPerKill: KIND.exp,
+  expBase: EXP_BASE,
+  touchDamage: TOUCH_DAMAGE,
+  respawnMs: RESPAWN_MS,
+  hpBase: HP_BASE,
+  hpPerLevel: HP_PER_LEVEL,
+};
+
+/**
+ * `expToNext` and `maxHpForLevel` with their one authored knob exposed, so a wrong number handed to the
+ * oracle is visible to it — the shared functions read the constants themselves and cannot be perturbed.
+ * The live case pins both to shared (the owedAward/applyExp assertion), so they cannot drift from it.
+ */
+const expNeeded = (level: number, expBase: number): number => expBase * level;
+const maxHpAt = (level: number, n: LoopNumbers): number => n.hpBase + n.hpPerLevel * (level - 1);
+
+/** What one kill of `expPerKill` owes a fresh level-1 seat, walked over the thresholds the way applyExp does. */
+function owedAward(n: LoopNumbers): { level: number; exp: number; maxHp: number } {
+  let level = 1;
+  let exp = n.expPerKill;
+  while (level < MAX_LEVEL && exp >= expNeeded(level, n.expBase)) {
+    exp -= expNeeded(level, n.expBase);
+    level += 1;
+  }
+  return { level, exp, maxHp: maxHpAt(level, n) };
+}
+
+/**
+ * [] when the run matches the authored numbers; otherwise one message per disagreement, each naming the
+ * constant by its source name, so a red CI says which number is wrong rather than "expected 3 != 4".
+ */
+function checkLoop(obs: LoopObservation, n: LoopNumbers): string[] {
+  const bad: string[] = [];
+  const lastOf = (xs: number[]): number | undefined => xs[xs.length - 1];
+
+  // the swings: each read is the one before it minus ATTACK_DAMAGE, and the last read is the delete
+  let mobHp = n.mobHp;
+  obs.mobHpSteps.forEach((seen, i) => {
+    const owed = Math.max(0, mobHp - n.attackDamage);
+    if (seen !== owed)
+      bad.push(
+        `swing ${i + 1} on ${KIND.name} left hp ${seen}, but ATTACK_DAMAGE=${n.attackDamage} owed ${owed} from hp ${mobHp}`,
+      );
+    mobHp = owed;
+  });
+  const swings = Math.ceil(n.mobHp / n.attackDamage);
+  if (obs.mobHpSteps.length !== swings)
+    bad.push(
+      `${KIND.name} fell in ${obs.mobHpSteps.length} swings; mobHp=${n.mobHp} under ATTACK_DAMAGE=${n.attackDamage} owes ${swings}`,
+    );
+  if (lastOf(obs.mobHpSteps) !== 0)
+    bad.push(
+      `the last swing left ${KIND.name} on the wire at hp ${lastOf(obs.mobHpSteps)}; mobHp=${n.mobHp} under ATTACK_DAMAGE=${n.attackDamage} ends gone (0)`,
+    );
+
+  // the award: level and EXP off MONSTER_KINDS.slime.exp against EXP_BASE, max HP off HP_PER_LEVEL
+  const owed = owedAward(n);
+  if (obs.kill.level !== owed.level)
+    bad.push(
+      `the kill read back level ${obs.kill.level}, but MONSTER_KINDS.slime.exp=${n.expPerKill} against EXP_BASE=${n.expBase} (a level needs EXP_BASE x level, so level 1 needs ${expNeeded(1, n.expBase)}) owes level ${owed.level}`,
+    );
+  if (obs.kill.exp !== owed.exp)
+    bad.push(
+      `the kill read back ${obs.kill.exp} EXP carried into the next level, but MONSTER_KINDS.slime.exp=${n.expPerKill} against EXP_BASE=${n.expBase} owes ${owed.exp}`,
+    );
+  if (obs.kill.maxHp !== owed.maxHp)
+    bad.push(
+      `level ${obs.kill.level} read back maxHp ${obs.kill.maxHp}, but HP_BASE=${n.hpBase} + HP_PER_LEVEL=${n.hpPerLevel} x (level - 1) owes ${owed.maxHp}`,
+    );
+  if (obs.kill.hp !== obs.kill.maxHp)
+    bad.push(
+      `the level-up refills the hitter: it read hp ${obs.kill.hp} on maxHp ${obs.kill.maxHp}, and HP_PER_LEVEL=${n.hpPerLevel} buys that refill whole`,
+    );
+
+  // the touch: whole hits of TOUCH_DAMAGE one per HURT_INVULN_MS, the last of them clamped to 0
+  if (obs.hpSteps.length < 2)
+    bad.push(
+      `standing in ${KIND.name} read ${obs.hpSteps.length} player hp value(s); TOUCH_DAMAGE=${n.touchDamage} drains hp in discrete steps`,
+    );
+  obs.hpSteps.forEach((seen, i) => {
+    if (i === 0) return;
+    const before = obs.hpSteps[i - 1]!;
+    const drop = before - seen;
+    const last = i === obs.hpSteps.length - 1;
+    const whole = last ? drop > 0 && drop <= n.touchDamage : drop === n.touchDamage;
+    if (!whole)
+      bad.push(
+        `touch ${i} took the player from ${before} to ${seen}, a drop of ${drop}: TOUCH_DAMAGE=${n.touchDamage} lands whole hits${last ? ', the last one clamped to 0' : ''}`,
+      );
+  });
+  if (lastOf(obs.hpSteps) !== 0)
+    bad.push(
+      `${KIND.name} never laid the player flat — the last hp read was ${lastOf(obs.hpSteps)}; TOUCH_DAMAGE=${n.touchDamage} ends at 0`,
+    );
+
+  // the respawn
+  if (obs.respawnedHp !== obs.respawnedMaxHp)
+    bad.push(
+      `the body stood again at hp ${obs.respawnedHp} of maxHp ${obs.respawnedMaxHp}; the RESPAWN_MS=${n.respawnMs} respawn stands it whole at spawn`,
+    );
+  return bad;
+}
+
+/** What the live case saw, so the two no-page cases can turn it red with a wrong number and no page. */
+let loopObs: LoopObservation | undefined;
+function recordedLoop(): LoopObservation {
+  expect(
+    loopObs,
+    'the live loop case recorded no observation — it did not run, so the wrong-number cases would prove nothing',
+  ).toBeDefined();
+  return loopObs!;
+}
+
+it('one run closes the loop: patrol, kill, EXP, level up, touch death, respawn — and a wrong number says so', async () => {
+  const t0 = Date.now();
+  const a = await open('loop-A', BASE_URL(dev.port)); // the one that acts
+  const b = await open('loop-B', BASE_URL(dev.port)); // the witness: reads the same numbers, touches nothing
+  await slopReady(a.page);
+  await slopReady(b.page);
+  await a.page.bringToFront(); // a backgrounded tab throttles its own frames, and this one has to act
+
+  const both = async (): Promise<[SlopMonster[], SlopMonster[]]> =>
+    Promise.all([monstersIn(a.page), monstersIn(b.page)]);
+  const selfIn = (page: Page): Promise<SeatSelf | undefined> =>
+    page.evaluate(() => window.__slop!.self());
+  const progressIn = (page: Page, id: string): Promise<SeatNumbers | undefined> =>
+    page.evaluate((pid: string) => window.__slop!.progress(pid), id);
+  const agreed = async (): Promise<(SeatSelf & { peer: SeatNumbers }) | undefined> => {
+    const [mine, peer] = await Promise.all([selfIn(a.page), progressIn(b.page, killerId)]);
+    if (!mine || !peer) return undefined;
+    const same =
+      mine.level === peer.level &&
+      mine.exp === peer.exp &&
+      mine.maxHp === peer.maxHp &&
+      mine.hp === peer.hp;
+    return same ? { ...mine, peer } : undefined;
+  };
+
+  // 1. patrol: the mob is on both wires — the same ids, not merely a mob each — and it has walked at least
+  // one tick of PATROL_SPEED in each tab, which is all this phase owes (the patrol case owns the band)
+  await poll(
+    both,
+    ([ma, mb]) =>
+      ma.length > 0 && mb.length > 0 && ma.map((m) => m.id).join() === mb.map((m) => m.id).join(),
+    'the same mob on both tabs',
+    90_000,
+  );
+  const mobId = (await monstersIn(a.page))[0]!.id;
+  const oneTick = (PATROL_SPEED * TICK_MS) / 1000;
+  let firstA: number | undefined;
+  let firstB: number | undefined;
+  const walked = await poll(
+    async () => {
+      const [ma, mb] = await both();
+      const xa = ma.find((m) => m.id === mobId)?.x;
+      const xb = mb.find((m) => m.id === mobId)?.x;
+      if (xa === undefined || xb === undefined) return { travelA: 0, travelB: 0, moved: false }; // a lagging patch
+      if (firstA === undefined || firstB === undefined) {
+        firstA = xa;
+        firstB = xb;
+      }
+      const travelA = Math.abs(xa - firstA);
+      const travelB = Math.abs(xb - firstB);
+      return { travelA, travelB, moved: travelA >= oneTick && travelB >= oneTick };
+    },
+    (v) => v.moved,
+    `the mob to walk one tick of PATROL_SPEED (${oneTick.toFixed(2)}px) in each tab`,
+    20_000,
+  );
+  console.log(
+    `[full-loop] patrol: ${mobId} walked ${walked.travelA.toFixed(1)}px in A and ${walked.travelB.toFixed(1)}px in B (one tick of PATROL_SPEED=${PATROL_SPEED} is ${oneTick.toFixed(2)}px)`,
+  );
+
+  // 2. the kill, from A only, every step read in B by fellIt. The seat starts unpaid, so every number the
+  // kill moves below is provably the room's own award.
+  const unpaid = (await selfIn(a.page))!;
+  expect([unpaid.level, unpaid.exp, unpaid.maxHp]).toEqual([1, 0, HP_BASE]);
+  const killerId = (await state(a.page)).id;
+  const fighter: Attacker = {
+    page: a.page,
+    witness: b.page,
+    id: mobId,
+    facing: 1,
+    lastX: 0,
+    lastPressAt: 0,
+    presses: 0,
+    traces: [],
+    wireMs: [],
+    diedAt: 0,
+    deathBody: { x: 0, y: 0 },
+  };
+  await a.page.bringToFront();
+  const steps = await fellIt(fighter);
+  // the witness read of each swing; the killing patch deletes the entry, so the last step reads as gone
+  const mobHpSteps = steps.map((s) => {
+    const right = s.split('->')[1]!;
+    return right === 'gone' ? 0 : Number(right);
+  });
+  expect(
+    fighter.presses,
+    `presses to fell the ${KIND.name}: ${JSON.stringify(fighter.traces)}`,
+  ).toBeGreaterThanOrEqual(Math.ceil(KIND.hp / ATTACK_DAMAGE));
+  console.log(
+    `[full-loop] kill: ${mobId} fell ${steps.join(' ')} in ${fighter.presses} presses, press to visible in the witness ${JSON.stringify(fighter.wireMs)}ms`,
+  );
+
+  // 3. the kill leaves both tabs, and both tabs read the award off their own state
+  const idsAfterKill = await poll(
+    async () => {
+      const [ma, mb] = await both();
+      return { a: ma.map((m) => m.id), b: mb.map((m) => m.id) };
+    },
+    (ids) => !ids.a.includes(mobId) && !ids.b.includes(mobId),
+    `${mobId} to leave both tabs`,
+    5_000,
+  );
+  expect(idsAfterKill, 'no ghost of the mob is left on either wire').toEqual({ a: [], b: [] });
+
+  // the arithmetic is the shared module's: one kill crosses the first threshold and buys one HP_PER_LEVEL
+  const owed = applyExp(
+    { level: 1, exp: 0, maxHp: maxHpForLevel(1), hp: maxHpForLevel(1) },
+    KIND.exp,
+  );
+  expect(expToNext(1), 'a level needs EXP_BASE x level').toBe(EXP_BASE * 1);
+  expect(maxHpForLevel(2), 'level 2 carries one HP_PER_LEVEL over level 1').toBe(
+    HP_BASE + HP_PER_LEVEL,
+  );
+  expect(owedAward(REAL_LOOP), 'the oracle reads thresholds the way applyExp does').toEqual({
+    level: owed.level,
+    exp: owed.exp,
+    maxHp: owed.maxHp,
+  });
+  expect(
+    owed.level,
+    `one ${KIND.name} kill was meant to cross the first threshold (expToNext(1)=${expToNext(1)}, exp=${KIND.exp})`,
+  ).toBe(2);
+
+  // within the PRD's second: A's own self() and B's own progress(A) say the same four numbers
+  const inStep = await poll(
+    agreed,
+    (v) => v !== undefined,
+    `A's self() and B's progress(${killerId}) to read the same level, EXP, maxHp and hp`,
+    1_000,
+  );
+  expect([inStep!.level, inStep!.exp, inStep!.maxHp]).toEqual([owed.level, owed.exp, owed.maxHp]);
+
+  // the hitter standing whole with it: a body the touch pass caught inside the mob during the walk-up is
+  // stood whole by the loop's own respawn first, which is the leg that is being asserted anyway
+  const stood = await poll(
+    async () => {
+      const seen = await agreed();
+      return seen !== undefined && !seen.dead ? seen : undefined;
+    },
+    (v) => v !== undefined,
+    'the hitter to stand whole with the award, both tabs agreeing',
+    RESPAWN_MS + 3_000,
+  );
+  const kill: LoopObservation['kill'] = {
+    level: stood!.level,
+    exp: stood!.exp,
+    maxHp: stood!.maxHp,
+    hp: stood!.hp,
+  };
+  expect([kill.level, kill.exp, kill.maxHp]).toEqual([owed.level, owed.exp, owed.maxHp]);
+  expect(kill.hp, 'the level-up refilled the hitter').toBe(owed.maxHp);
+
+  // and the strip the player reads moved with them: the same node the HUD writes its four numbers into
+  const strip = await poll(
+    () => a.page.evaluate(() => document.querySelector('.hud-me')?.textContent ?? ''),
+    (text) =>
+      text.includes(`Lv ${owed.level}`) && text.includes(`${owed.exp} / ${expToNext(owed.level)}`),
+    `the strip to read Lv ${owed.level} and ${owed.exp} / ${expToNext(owed.level)}`,
+  );
+  expect(strip).toContain(`Lv ${owed.level}`);
+  expect(strip).toContain(`${kill.hp} / ${kill.maxHp}`);
+  console.log(
+    `[full-loop] award: level ${unpaid.level}->${kill.level}, exp ${unpaid.exp}->${kill.exp} of ${expToNext(owed.level)}, maxHp ${unpaid.maxHp}->${kill.maxHp}, hp ${kill.hp}; A and B agree, strip reads "Lv ${owed.level}"`,
+  );
+
+  // 4. the mob walks its patrol again on the server's clock. This is the one unavoidable wait.
+  const reborn = await poll(
+    both,
+    ([ma, mb]) => ma.some((m) => m.id === mobId) && mb.some((m) => m.id === mobId),
+    `${mobId} to walk its patrol again in both tabs`,
+    MONSTER_RESPAWN_MS + 5_000,
+  );
+  const backA = reborn[0].find((m) => m.id === mobId)!;
+  const backB = reborn[1].find((m) => m.id === mobId)!;
+  for (const [label, mob] of [
+    ['A', backA],
+    ['B', backB],
+  ] as const)
+    expect(mob.hp, `${label} read ${mobId} back at the authored hp`).toBe(KIND.hp);
+  console.log(
+    `[full-loop] respawn: ${mobId} back on both wires at hp ${backA.hp}/${backB.hp} x=${backA.x.toFixed(1)}/${backB.x.toFixed(1)} (${Date.now() - t0}ms in)`,
+  );
+
+  // 5. touch: the chase shape of the slime case, sampling this tab's own hp on every pass, and B's own
+  // read of the same seat in the same pass, so the discrete ladder is agreed rather than asserted alone
+  const hpSteps: number[] = [];
+  const witnessSteps: number[] = [];
+  const touches = Math.ceil(kill.hp / TOUCH_DAMAGE);
+  const touchBy = Date.now() + (touches + 2) * HURT_INVULN_MS + 10_000;
+  let diedAt = 0;
+  for (;;) {
+    if (Date.now() > touchBy)
+      expect.unreachable(
+        `${KIND.name} never laid ${killerId} flat: hp read ${JSON.stringify(hpSteps)}`,
+      );
+    const [mine, peer, s, mobs] = await Promise.all([
+      selfIn(a.page),
+      progressIn(b.page, killerId),
+      state(a.page),
+      monstersIn(a.page),
+    ]);
+    if (mine && hpSteps[hpSteps.length - 1] !== mine.hp) hpSteps.push(mine.hp);
+    if (peer && witnessSteps[witnessSteps.length - 1] !== peer.hp) witnessSteps.push(peer.hp);
+    if (mine?.dead) {
+      diedAt = Date.now();
+      break;
+    }
+    const dx = (mobs.find((m) => m.id === mobId)?.x ?? 0) - s.serverX;
+    await hold(a.page, [Math.abs(dx) < 16 ? 0 : dx > 0 ? 1 : -1, false, false, false]);
+    await wait(50);
+  }
+  // the witness sees the flat body too, on its own clock: 0 arrives on both wires or this case has no ladder
+  await poll(
+    () => progressIn(b.page, killerId),
+    (p) => p !== undefined && p.hp === 0,
+    'B to read the hitter flat at hp 0',
+    1_000,
+  );
+  if (witnessSteps[witnessSteps.length - 1] !== 0) witnessSteps.push(0);
+  // B's ladder is A's ladder from wherever B's first read happened to land: the same discrete steps, read
+  // off the same wire by the tab that never swung
+  const shared = Math.min(hpSteps.length, witnessSteps.length);
+  expect(
+    shared,
+    `B read too little of the touch ladder (A ${JSON.stringify(hpSteps)}, B ${JSON.stringify(witnessSteps)})`,
+  ).toBeGreaterThanOrEqual(2);
+  expect(
+    witnessSteps.slice(witnessSteps.length - shared),
+    `B read a different touch ladder than A (A ${JSON.stringify(hpSteps)}, B ${JSON.stringify(witnessSteps)})`,
+  ).toEqual(hpSteps.slice(hpSteps.length - shared));
+  console.log(
+    `[full-loop] touch: ${hpSteps.length - 1} steps of TOUCH_DAMAGE=${TOUCH_DAMAGE} down to 0, A ${JSON.stringify(hpSteps)}, B ${JSON.stringify(witnessSteps)}`,
+  );
+
+  // 6. dead ignores the player: the key stays DOWN and the DRAWN body does not move (state().anim is
+  // prediction-derived and can never read dead, so the drawn x is the only place that bug shows), and the
+  // key comes up before the respawn lands or the held jump would have them hop off spawn
+  await hold(a.page, [1, true, false, false]);
+  // The body died at a run, so the drawn x is still catching up with the server's over LOCAL_SMOOTH_MS: a
+  // sample taken mid-decay reads the run it was doing rather than a corpse walking. The settle is waited
+  // out on the drawn position itself — two samples of it that agree — rather than on a guessed sleep.
+  let lastDrawn: number | undefined;
+  await poll(
+    async () => {
+      const x = (await state(a.page)).x;
+      const settled = lastDrawn !== undefined && Math.abs(x - lastDrawn) < 0.05;
+      lastDrawn = x;
+      return settled;
+    },
+    (s) => s,
+    'the drawn position to settle after the death',
+    1_500,
+  );
+  const deadSamples: string[] = [];
+  const holdUntil = Math.min(Date.now() + 600, diedAt + RESPAWN_MS - 800);
+  const sampleBy = Date.now() + 2_000;
+  while (Date.now() < holdUntil) {
+    if (Date.now() > sampleBy) expect.unreachable('the dead-body window outran its own ceiling');
+    if ((await selfIn(a.page))?.dead) deadSamples.push((await state(a.page)).x.toFixed(2));
+    await wait(25);
+  }
+  expect(deadSamples.length, 'no samples of the body while it lay dead').toBeGreaterThan(5);
+  const deadXs = deadSamples.map((x) => Number(x));
+  expect(
+    Math.max(...deadXs) - Math.min(...deadXs),
+    `a corpse that ignores the server but not the player ran away on its own tab (${deadSamples.join(' ')})`,
+  ).toBeLessThan(5);
+  await release(a.page);
+
+  const back = await poll(
+    () => selfIn(a.page),
+    (s) => s !== undefined && !s.dead && s.hp === s.maxHp,
+    'the body to stand whole again',
+    Math.max(500, diedAt + RESPAWN_MS + 1_000 - Date.now()),
+  );
+  const atSpawn = await state(a.page);
+  expect(Math.abs(atSpawn.serverX - MAIN_WORLD.spawn.x), 'back at the spawn seat').toBeLessThan(
+    PLAYER_W,
+  );
+  expect(atSpawn.y, 'back on the ground').toBe(GROUND_Y);
+  expect(atSpawn.anim, 'standing and idle again').toBe('idle');
+  await driveUntil(
+    a.page,
+    'controllable after the respawn',
+    (s) => s.serverX - atSpawn.serverX > 40,
+    () => [1, false, false, false],
+    5_000,
+  );
+  await release(a.page);
+
+  loopObs = {
+    mobHpSteps,
+    kill,
+    hpSteps,
+    respawnedHp: back!.hp,
+    respawnedMaxHp: back!.maxHp,
+  };
+  expect(
+    checkLoop(loopObs, REAL_LOOP),
+    `the loop did not match the authored numbers (${JSON.stringify(loopObs)})`,
+  ).toEqual([]);
+  console.log(
+    `[full-loop] respawn: whole at hp ${back!.hp}/${back!.maxHp} x=${atSpawn.serverX.toFixed(1)} (spawn ${MAIN_WORLD.spawn.x}), controllable again; numbers ${JSON.stringify(loopObs)}`,
+  );
+  // The budget is the loop's own clocks summed as item #76 states them, plus the ruled 60 s slack: a
+  // stuck wait or a second launch blows past it, while the authored timers are never held to our number.
+  const floorMs = MONSTER_RESPAWN_MS + (hpSteps.length - 1) * HURT_INVULN_MS + RESPAWN_MS;
+  const loopMs = Date.now() - t0;
+  console.log(
+    `[full-loop] whole loop measured ${loopMs}ms (MONSTER_RESPAWN_MS=${MONSTER_RESPAWN_MS}, ${hpSteps.length - 1} touches at HURT_INVULN_MS=${HURT_INVULN_MS}, RESPAWN_MS=${RESPAWN_MS}) against the authored floor ${floorMs}ms + ${LOOP_SLACK_MS}ms slack`,
+  );
+  expect(
+    loopMs,
+    `the loop took ${loopMs}ms — more than its own clocks (${floorMs}ms) plus ${LOOP_SLACK_MS}ms, so something waited on nothing or launched twice`,
+  ).toBeLessThanOrEqual(floorMs + LOOP_SLACK_MS);
+}, 240_000);
+
+/** The recorded loop, with one authored number deliberately wrong: same data, red, and it names the number. */
+function wrongNumber(patch: Partial<LoopNumbers>): string[] {
+  return checkLoop(recordedLoop(), { ...REAL_LOOP, ...patch });
+}
+
+it('the loop oracle turns red by name on a wrong ATTACK_DAMAGE', () => {
+  const bad = wrongNumber({ attackDamage: ATTACK_DAMAGE + 3 });
+  expect(bad.length, 'a wrong ATTACK_DAMAGE turned nothing red').toBeGreaterThan(0);
+  expect(
+    bad.some((m) => /ATTACK_DAMAGE/.test(m)),
+    `no message named ATTACK_DAMAGE (${JSON.stringify(bad)})`,
+  ).toBe(true);
+});
+
+it('the loop oracle turns red by name on a wrong EXP value and a wrong EXP_BASE', () => {
+  const thin = wrongNumber({ expPerKill: KIND.exp - 1 });
+  expect(thin.length, 'a wrong MONSTER_KINDS.slime.exp turned nothing red').toBeGreaterThan(0);
+  expect(
+    thin.some((m) => /exp/i.test(m)),
+    `no message named the EXP value (${JSON.stringify(thin)})`,
+  ).toBe(true);
+  const steep = wrongNumber({ expBase: EXP_BASE * 2 });
+  expect(steep.length, 'a wrong EXP_BASE turned nothing red').toBeGreaterThan(0);
+  expect(
+    steep.some((m) => /EXP_BASE/.test(m)),
+    `no message named EXP_BASE (${JSON.stringify(steep)})`,
+  ).toBe(true);
+});
 
 const peersIn = (page: Page): Promise<string[]> => page.evaluate(() => window.__slop!.peers());
 // Past the ws keepalive window the server reaps a hard-killed client on (~1 s of missed probes), so a tag
