@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import express from 'express';
 import {
   LOOK_INVALID,
+  MAIN_WORLD,
+  MAX_CHANNELS,
   NAME_TAKEN,
   isLook,
   normalizeCharacterName,
@@ -11,7 +13,8 @@ import {
   validatePassword,
 } from '@slopstory/shared';
 import { passwordHash, passwordVerify } from './passwords';
-import { statements, type SessionAccountRow } from './store';
+import { getStore, statements, type SessionAccountRow } from './store';
+import { saveCharacter } from '../saves';
 import { allow } from './throttle';
 
 const COOKIE = 'slop_session';
@@ -34,13 +37,23 @@ function parseCookies(header: string | null | undefined): Record<string, string>
 }
 
 /**
+ * The account behind a raw `Cookie` header value — the ONE cookie→account lookup, shared by the
+ * HTTP routes and the websocket's `onAuth`. `undefined` is a guest.
+ */
+export function accountFromCookie(
+  header: string | null | undefined,
+): SessionAccountRow | undefined {
+  const token = parseCookies(header)[COOKIE];
+  if (!token) return undefined;
+  return statements().handleByToken.get(tokenHash(token));
+}
+
+/**
  * The signed-in handle behind a raw `Cookie` header value — the same lookup `/auth/me` runs, off the
  * header string the websocket upgrade carries as well as the HTTP request. `undefined` is a guest.
  */
 export function handleFromCookie(header: string | null | undefined): string | undefined {
-  const token = parseCookies(header)[COOKIE];
-  if (!token) return undefined;
-  return statements().handleByToken.get(tokenHash(token))?.handle;
+  return accountFromCookie(header)?.handle;
 }
 
 function sessionCookie(token: string, maxAge = MAX_AGE): string {
@@ -125,6 +138,53 @@ export function createAuthRouter(): express.Router {
     res.setHeader('Set-Cookie', sessionCookie(token)).status(200).json({ handle: row.handle });
   });
 
+  // The client never holds the save key: this route is the validator, field by field.
+  router.post('/save', (req, res) => {
+    const account = accountFromCookie(req.headers.cookie);
+    if (!account) {
+      res.status(401).json({});
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const count = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    const point = (value: unknown, limit: number): value is number =>
+      typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= limit;
+    const refusal =
+      !count(body.level) || !count(body.exp) || !count(body.maxHp)
+        ? 'level, exp and maxHp must be non-negative integers'
+        : !point(body.hp, body.maxHp)
+          ? 'hp must be a finite number from 0 to maxHp'
+          : typeof body.channel !== 'number' ||
+              !Number.isInteger(body.channel) ||
+              body.channel < 1 ||
+              body.channel > MAX_CHANNELS
+            ? `channel must be an integer from 1 to ${MAX_CHANNELS}`
+            : !point(body.x, MAIN_WORLD.width)
+              ? 'x is off the map'
+              : !point(body.y, MAIN_WORLD.height)
+                ? 'y is off the map'
+                : body.map !== MAIN_WORLD.name
+                  ? 'unknown map'
+                  : undefined;
+    if (refusal) {
+      res.status(400).json({ error: refusal });
+      return;
+    }
+    // the field-by-field refusal above is the validator; these casts just restate its conclusion
+    saveCharacter(getStore(), account.id, {
+      level: body.level as number,
+      hp: body.hp as number,
+      maxHp: body.maxHp as number,
+      exp: body.exp as number,
+      map: body.map as string,
+      channel: body.channel as number,
+      x: body.x as number,
+      y: body.y as number,
+    });
+    res.status(204).end();
+  });
+
   router.post('/logout', (req, res) => {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     if (token) statements().deleteSession.run(tokenHash(token));
@@ -132,8 +192,7 @@ export function createAuthRouter(): express.Router {
   });
 
   router.get('/me', (req, res) => {
-    const token = parseCookies(req.headers.cookie)[COOKIE];
-    const row = token ? statements().handleByToken.get(tokenHash(token)) : undefined;
+    const row = accountFromCookie(req.headers.cookie);
     if (!row) {
       res.status(401).json({});
       return;
@@ -145,8 +204,7 @@ export function createAuthRouter(): express.Router {
 }
 
 function accountOf(req: express.Request): SessionAccountRow | undefined {
-  const token = parseCookies(req.headers.cookie)[COOKIE];
-  return token ? statements().handleByToken.get(tokenHash(token)) : undefined;
+  return accountFromCookie(req.headers.cookie);
 }
 
 export function createCharacterRouter(): express.Router {
@@ -159,13 +217,14 @@ export function createCharacterRouter(): express.Router {
       res.status(401).json({});
       return;
     }
-    const character = statements().characterByAccount.get(account.id);
+    const character = statements().characterSummary.get(account.id);
     if (!character) {
       // 404 is a real state, not a failure: it is what puts the gate on the Create screen.
       res.status(404).json({});
       return;
     }
-    res.status(200).json({ name: character.name, look: character.look });
+    const { name, look, level, hp, maxHp, exp, map, channel, savedAt } = character;
+    res.status(200).json({ name, look, level, hp, maxHp, exp, map, channel, savedAt });
   });
 
   router.post('/', (req, res) => {
@@ -196,7 +255,8 @@ export function createCharacterRouter(): express.Router {
     }
     const stored = normalizeCharacterName(name);
     try {
-      statements().insertCharacter.run(account.id, stored, look, Date.now());
+      const now = Date.now();
+      statements().insertCharacter.run(account.id, stored, look, now, now);
     } catch (err) {
       const code = (err as { code?: string }).code;
       // PRIMARYKEY is an account that already holds its one character — the same refusal.
