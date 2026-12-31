@@ -2,6 +2,7 @@ import { baseMaxHp, sanitizeInput } from '@slopstory/shared';
 import { Client, type Room } from '@colyseus/sdk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from './helpers/server';
+import { MoveInputSchema } from '../src/state';
 
 // Node's global WebSocket, the way a tab connects: the claim is about the wire, so no `ws` overrides.
 
@@ -10,6 +11,8 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
 interface OwnState {
   x: number;
   name: string;
+  kind: string;
+  look: string;
   hp: number;
   maxHp: number;
   level: number;
@@ -24,6 +27,8 @@ function ownOf(room: Room, id: string): OwnState {
   return {
     x: player?.x ?? -1,
     name: player?.name ?? '',
+    kind: player?.kind ?? '',
+    look: player?.look ?? '',
     hp: player?.hp ?? -1,
     maxHp: player?.maxHp ?? -1,
     level: player?.level ?? -1,
@@ -32,7 +37,13 @@ function ownOf(room: Room, id: string): OwnState {
 }
 
 /** The numbers the server owns, read off another client's decoded state. */
-function owned(s: OwnState): Omit<OwnState, 'x'> {
+function owned(s: OwnState): {
+  name: string;
+  hp: number;
+  maxHp: number;
+  level: number;
+  exp: number;
+} {
   return { name: s.name, hp: s.hp, maxHp: s.maxHp, level: s.level, exp: s.exp };
 }
 
@@ -91,6 +102,8 @@ describe('server-owned progression', () => {
       level: number;
       exp: number;
       name: string;
+      kind: string;
+      look: string;
     }>({ mode: 'reliable' });
 
     for (let frame = 0; frame < 30; frame++) {
@@ -103,6 +116,8 @@ describe('server-owned progression', () => {
       input.data.level = 99;
       input.data.exp = 999999;
       input.data.name = 'OwnName';
+      input.data.kind = 'character';
+      input.data.look = 'Ember';
       input.send();
       await wait(20);
     }
@@ -110,6 +125,27 @@ describe('server-owned progression', () => {
     const after = ownOf(observer, attacker.sessionId);
     expect(after.x).toBeGreaterThan(declared.x); // the frames did travel and the sim did run
     expect(owned(after)).toEqual(owned(declared)); // and not one owned number moved
+    expect({ name: after.name, kind: after.kind, look: after.look }).toEqual({
+      name: declared.name,
+      kind: declared.kind,
+      look: declared.look,
+    }); // and no identity field either, on the only client that sees it
+    expect({
+      name: ownOf(attacker, attacker.sessionId).name,
+      kind: ownOf(attacker, attacker.sessionId).kind,
+      look: ownOf(attacker, attacker.sessionId).look,
+    }).toEqual({
+      name: declared.name,
+      kind: declared.kind,
+      look: declared.look,
+    }); // the sender's own read says the same
+
+    // the one client→server message is still exactly the five fields main has — kind and look ride no frame
+    expect(
+      Object.getOwnPropertyNames(Object.getPrototypeOf(new MoveInputSchema()))
+        .filter((field) => field !== 'constructor')
+        .sort(),
+    ).toEqual(['attack', 'down', 'jump', 'moveX', 'up']);
 
     // the trust boundary itself keeps its shape: only the four declared keys survive a frame
     expect(

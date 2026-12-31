@@ -12,6 +12,9 @@ interface WireEntry {
   hp: number;
   maxHp: number;
   anim: string;
+  name: string;
+  kind: string;
+  look: string;
 }
 
 interface SelfNumbers {
@@ -20,6 +23,9 @@ interface SelfNumbers {
   hp: number;
   maxHp: number;
   dead: boolean;
+  name: string;
+  kind: string;
+  look: string;
 }
 
 interface Slop {
@@ -54,11 +60,47 @@ function install(
 
 describe('__slop.self', () => {
   it('reads the strip numbers and calls death off the wire anim', () => {
-    const slop = install({ level: 3, exp: 40, hp: 60, maxHp: 60, anim: 'idle' });
-    expect(slop.self()).toEqual({ level: 3, exp: 40, hp: 60, maxHp: 60, dead: false });
+    const slop = install({
+      level: 3,
+      exp: 40,
+      hp: 60,
+      maxHp: 60,
+      anim: 'idle',
+      name: 'Vesperine',
+      kind: 'character',
+      look: 'Ember',
+    });
+    expect(slop.self()).toEqual({
+      level: 3,
+      exp: 40,
+      hp: 60,
+      maxHp: 60,
+      dead: false,
+      name: 'Vesperine',
+      kind: 'character',
+      look: 'Ember',
+    });
 
-    const dead = install({ level: 1, exp: 0, hp: 0, maxHp: 60, anim: 'dead' });
-    expect(dead.self()).toEqual({ level: 1, exp: 0, hp: 0, maxHp: 60, dead: true });
+    const dead = install({
+      level: 1,
+      exp: 0,
+      hp: 0,
+      maxHp: 60,
+      anim: 'dead',
+      name: '',
+      kind: 'guest',
+      look: 'Hollow',
+    });
+    expect(dead.self()).toEqual({
+      level: 1,
+      exp: 0,
+      hp: 0,
+      maxHp: 60,
+      dead: true,
+      name: '',
+      kind: 'guest',
+      look: 'Hollow',
+    });
   });
 
   it('is undefined before the first patch carries the seat', () => {
@@ -71,7 +113,19 @@ describe('__slop.pose', () => {
   it('reports what the sprite really wears and how it lies', () => {
     const pose = (id: string) =>
       id === 'seat-1' ? { rotation: Math.PI / 2, texture: 'avatar-idle-local' } : undefined;
-    const slop = install({ level: 1, exp: 0, hp: 0, maxHp: 60, anim: 'dead' }, pose);
+    const slop = install(
+      {
+        level: 1,
+        exp: 0,
+        hp: 0,
+        maxHp: 60,
+        anim: 'dead',
+        name: '',
+        kind: 'guest',
+        look: 'Hollow',
+      },
+      pose,
+    );
     expect(slop.pose('seat-1')).toEqual({ rotation: Math.PI / 2, texture: 'avatar-idle-local' });
     expect(slop.pose('nobody')).toBeUndefined();
   });
@@ -79,13 +133,17 @@ describe('__slop.pose', () => {
 
 describe('__slop.sound', () => {
   it("reports the engine's own account: the mute, the plays, the bed and its window", () => {
-    const slop = install({ level: 1, exp: 0, hp: 0, maxHp: 60, anim: 'idle' }, undefined, () => ({
-      muted: true,
-      playCount: 1,
-      theme: 'fernhollow-glade',
-      blocked: false,
-      loop: { startSec: 107.263, fadeSec: 0.4 },
-    }));
+    const slop = install(
+      { level: 1, exp: 0, hp: 0, maxHp: 60, anim: 'idle', name: '', kind: 'guest', look: 'Hollow' },
+      undefined,
+      () => ({
+        muted: true,
+        playCount: 1,
+        theme: 'fernhollow-glade',
+        blocked: false,
+        loop: { startSec: 107.263, fadeSec: 0.4 },
+      }),
+    );
     expect(slop.sound()).toEqual({
       muted: true,
       playCount: 1,
@@ -96,7 +154,16 @@ describe('__slop.sound', () => {
   });
 
   it('answers for a page whose engine never mounted: silent, unmuted and unblocked', () => {
-    const slop = install({ level: 1, exp: 0, hp: 0, maxHp: 60, anim: 'idle' });
+    const slop = install({
+      level: 1,
+      exp: 0,
+      hp: 0,
+      maxHp: 60,
+      anim: 'idle',
+      name: '',
+      kind: 'guest',
+      look: 'Hollow',
+    });
     expect(slop.sound()).toEqual({ muted: false, playCount: 0, blocked: false });
   });
 });

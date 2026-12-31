@@ -14,6 +14,7 @@ import {
   CLIMB_SPEED,
   ENGAGED_MOB_MS,
   expToNext,
+  GUEST_KIND_WORD,
   HP_BASE,
   HP_PER_LEVEL,
   MAIN_WORLD,
@@ -543,7 +544,8 @@ async function ownName(tab: SmokePage): Promise<string> {
   );
   const mine = list.filter((row) => row.endsWith(' · You'));
   expect(mine).toHaveLength(1); // exactly one row claims this tab
-  return mine[0]!.replace(' · You', '');
+  // a guest row carries the kind word between the name and the local marker: strip both to reach the name
+  return mine[0]!.replace(' · Guest', '').replace(' · You', '');
 }
 
 it('a signed-in tab and a guest tab read their own seats and each other', async () => {
@@ -576,16 +578,17 @@ it('a signed-in tab and a guest tab read their own seats and each other', async 
   expect(await pillText(signed.page)).toBe(`${handle} · Connected`);
   expect(await pillText(guest.page)).toBe('Connected');
 
-  // what each tab draws: its own seat under its dealt name, and the other tab under its own
+  // what each tab draws: the guest under its dealt name, the signed-in tab under the name it chose
   const guestName = await ownName(guest);
   const signedName = await ownName(signed);
   expect(PLAYER_NAMES).toContain(guestName);
-  expect(PLAYER_NAMES).toContain(signedName);
+  // the world calls the signed-in tab by the name the Create screen took, not by a dealt one
+  expect(signedName).toBe(handle.replace(/_/g, '-').slice(0, 12));
 
   await poll(
     () => rows(signed.page),
-    (list) => list.includes(guestName),
-    'the signed-in tab to draw the guest by name',
+    (list) => list.includes(`${guestName} · Guest`),
+    'the signed-in tab to draw the guest by name and word',
   );
   await poll(
     () => rows(guest.page),
@@ -604,6 +607,17 @@ it('a signed-in tab and a guest tab read their own seats and each other', async 
     (list) => list.includes(signedName) && list.includes(guestName),
     'the guest tab to tag both seats',
   );
+
+  // the guest carries the WORD beside its name on both surfaces; a character's tag and row stay bare
+  expect(await rows(guest.page)).toContain(`${guestName} · Guest · You`);
+  const guestTags = await tagsIn(guest.page);
+  expect(guestTags).toContain(guestName); // the name node itself never wears the word
+  expect(guestTags).toContain(GUEST_KIND_WORD); // a second node carries it, in muted ink
+  const signedTags = await tagsIn(signed.page);
+  expect(signedTags).toContain(signedName);
+  // the one Guest word on the signed-in tab's list is the guest seat's: the chosen name wears no suffix
+  expect(signedTags.filter((t) => t.includes('Guest'))).toEqual([GUEST_KIND_WORD]);
+  expect(signedTags.filter((t) => t.startsWith(signedName))).toEqual([signedName]);
 }, 120_000);
 // ---------------------------------------------------------------------------
 // The kill and the respawn, end to end through window.__slop. The aiming shape is
@@ -1668,7 +1682,12 @@ it("a closed tab leaves no orphan name tag on the surviving tab's display list",
 
   const seen = await poll(
     async () => ({ tags: await tagsIn(b.page), peers: await peersIn(b.page) }),
-    (v) => !v.tags.includes(ownA) && v.tags.includes(ownB) && !v.peers.includes(aid),
+    (v) =>
+      !v.tags.includes(ownA) &&
+      v.tags.includes(ownB) &&
+      !v.peers.includes(aid) &&
+      // a departing guest takes its kind word with it: one word left, worn by the seat that stayed
+      v.tags.filter((t) => t === GUEST_KIND_WORD).length === 1,
     `B to drop ${ownA}'s tag and peer ${aid} while keeping its own`,
     REAP_WAIT_MS,
   );
@@ -1744,7 +1763,8 @@ it('the world is drawn out of the committed atlas and only the ten poses are sti
     (list) => list.length === 1,
     'the roster to carry this seat',
   );
-  expect(PLAYER_NAMES).toContain(seat?.replace(' · You', ''));
+  // the seat is a guest: dealt name, the kind word, ` · You` last
+  expect(PLAYER_NAMES).toContain(seat?.replace(' · Guest', '').replace(' · You', ''));
   expect(await pillText(tab.page)).toContain('Connected');
 }, 90_000);
 
@@ -2226,8 +2246,8 @@ it('a fresh account walks the gate, names its character and enters the world thr
   );
   await tab.page.keyboard.press('Enter');
 
-  // the POST 201 was the only thing that could start the world; MapRoom draws the names it deals
-  // itself (it never reads the character table), so what the world owes this tab is a live seat
+  // the POST 201 was the only thing that could start the world, and the world reads the row that POST
+  // wrote to know the name; what the world still owes this tab is a live seat
   await slopReady(tab.page);
   const [seatList, tagList] = await poll(
     () => Promise.all([rows(tab.page), tagsIn(tab.page)]),
@@ -2235,7 +2255,8 @@ it('a fresh account walks the gate, names its character and enters the world thr
     'the world to hold this tab alone',
   );
   expect(seatList[0]).toMatch(/ · You$/);
-  expect(PLAYER_NAMES).toContain(seatList[0]!.replace(' · You', ''));
+  // the world calls this tab by the name it just chose through the Create screen, not by a dealt one
+  expect(seatList[0]!.replace(' · You', '')).toBe(name);
   expect(tagList[0]).toBe(seatList[0]!.replace(' · You', ''));
   expect(await pillText(tab.page)).toBe(`${handle} · Connected`);
 
