@@ -11,8 +11,10 @@ import {
   kindOfMonsterId,
 } from '@slopstory/shared';
 import Phaser from 'phaser';
+import atlasManifest from '../../public/assets/atlas-manifest.json';
 import { audioEngine, loopPoints, type AudioEngine } from '../audio';
 import { mountChannelList, type ChannelList } from '../channels';
+import { heroFrame, heroSet } from '../heroFrames';
 import { createHud, type Hud, type MobBar, syncSound, wireRoom, wireSound } from '../hud';
 import { kindWord, tagIdentity, tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
@@ -50,6 +52,17 @@ interface Avatar {
   kind?: Phaser.GameObjects.Text;
 }
 
+/**
+ * The part of the committed art contract a body is drawn from. `sets` carries each set's frames in
+ * the order they were AUTHORED — order is cadence, and the atlas's own key order is alphabetical —
+ * `frameMs` how long each is worn, and `heroScale` the size the source-pixel frames draw at.
+ */
+interface HeroArt {
+  sets: Record<string, string[]>;
+  frameMs: Record<string, number>;
+  heroScale: { w: number; h: number };
+}
+
 /** The first join answers with the list for one refusal only: the room's own cap, said in its own words. */
 export function firstJoinFailure(error: unknown): 'channels' | 'disconnected' {
   return error instanceof Error && error.message === MAP_IS_FULL ? 'channels' : 'disconnected';
@@ -71,6 +84,7 @@ export class GameScene extends Phaser.Scene {
   private unwire?: () => void;
   private frozen = false;
   private tagLooks!: { local: TagLook; remote: TagLook };
+  private heroArt!: HeroArt;
   private mobLift!: number;
   /** Last hp seen on the wire per mob: a decrease from here is the only confirmed hit the client gets. */
   private lastMobHp = new Map<string, number>();
@@ -92,6 +106,11 @@ export class GameScene extends Phaser.Scene {
   async create(): Promise<void> {
     // read once the document is up, like BootScene reads its colours
     this.tagLooks = { local: tagLook(true), remote: tagLook(false) };
+    this.heroArt = {
+      sets: atlasManifest.sets,
+      frameMs: atlasManifest.frameMs,
+      heroScale: atlasManifest.heroScale,
+    };
     this.mobLift = Number.parseInt(token('--space-1'), 10); // the bar sits one token above the drawn art
     // ladders under platforms, so a platform cap hides the rung that meets it
     for (const l of MAIN_WORLD.ladders)
@@ -241,6 +260,23 @@ export class GameScene extends Phaser.Scene {
             h: frame?.height ?? 0,
           };
         }
+        // the hero wears atlas frames in place rather than textures cut out of the atlas, so a test can
+        // only tell such a frame's provenance if the atlas reports its own regions
+        const atlas = this.textures.get(WORLD_ATLAS);
+        for (const name of atlas.getFrameNames()) {
+          if (name in out) continue;
+          const region = atlas.get(name);
+          out[name] = {
+            source:
+              region?.source?.image !== undefined &&
+              region.source.image !== null &&
+              region.source.image === atlasImage
+                ? 'atlas'
+                : 'missing',
+            w: region?.width ?? 0,
+            h: region?.height ?? 0,
+          };
+        }
         return out;
       };
       installDevtools(
@@ -253,6 +289,7 @@ export class GameScene extends Phaser.Scene {
           return {
             rotation: sprite.rotation,
             texture: sprite.texture.key,
+            frame: sprite.frame.name,
             bottom: sprite.getBounds().bottom,
           };
         },
@@ -275,6 +312,14 @@ export class GameScene extends Phaser.Scene {
         () => this.channels?.snapshot(),
       );
     }
+  }
+
+  /** The atlas frame this anim's body wears at `tick` — the manifest alone names the frames and their ms. */
+  private heroFrameName(anim: string, tick: number): string {
+    const set = heroSet(anim);
+    const frames = this.heroArt.sets[set];
+    if (frames === undefined) throw new Error(`GameScene: the manifest ships no ${set} set`);
+    return heroFrame(set, tick, frames, this.heroArt.frameMs);
   }
 
   /** Phaser calls this when the scene goes down; the two gesture arms are the scene's own listeners to drop. */
@@ -373,18 +418,17 @@ export class GameScene extends Phaser.Scene {
             ? prediction.localAnim()
             : player.anim;
       const facing = local && this.predicted ? prediction.localFacing() : player.facing;
-      // the flat pose is the idle art on its side: same texture, same 2 px ink outline, no new asset
+      // the flat pose is the idle art on its side: the same atlas frame a standing body wears first,
+      // rotated — no boot-drawn rectangle and no new asset
       const deadPose = anim === 'dead';
-      const texture = `avatar-${deadPose ? 'idle' : anim}-${local ? 'local' : 'remote'}`;
-      // rotating takes the box's height off the vertical, so the centre drops by half the difference:
-      // the lying body's underside stays on the same baseline the standing feet occupied
-      const centerY = deadPose ? pos.y + PLAYER_H - PLAYER_W / 2 : pos.y + PLAYER_H / 2;
+      // an anim the game does not know throws here rather than drawing a static body: design #96
+      const frame = this.heroFrameName(anim, deadPose ? 0 : performance.now());
       const look = this.tagLooks[tagIdentity(player.kind, local)];
       // the tag reads the same state entry as the body: the server's name, never a local guess or the sessionId
       const seat = tagSeat(player.name, pos.x, pos.y, look.gap);
       let avatar = this.sprites.get(key);
       if (!avatar) {
-        const sprite = this.add.sprite(seat.x, centerY, texture);
+        const sprite = this.add.sprite(seat.x, pos.y + PLAYER_H, WORLD_ATLAS, frame);
         const tag = this.add
           .text(seat.x, seat.y, seat.text, {
             fontFamily: look.fontFamily,
@@ -399,8 +443,18 @@ export class GameScene extends Phaser.Scene {
         this.sprites.set(key, avatar);
         if (local) this.cameras.main.startFollow(sprite, true);
       }
-      avatar.sprite.setPosition(seat.x, centerY);
-      avatar.sprite.setTexture(texture);
+      avatar.sprite.setTexture(WORLD_ATLAS, frame);
+      avatar.sprite.setScale(this.heroArt.heroScale.w, this.heroArt.heroScale.h);
+      // the mob's own seat rule, design/system/tokens.css: the art overhangs the 24x48 sim box with its
+      // FEET on the box baseline, so the centre sits half a DRAWN art-size above it — displayWidth/Height
+      // are the sizes Phaser scales the source-pixel frame to, and the only ones the baseline is on.
+      // Rotating puts the width where the height was, so the flat body compensates with the width instead.
+      avatar.sprite.setPosition(
+        seat.x,
+        pos.y +
+          PLAYER_H -
+          (deadPose ? avatar.sprite.displayWidth : avatar.sprite.displayHeight) / 2,
+      );
       avatar.sprite.setRotation(deadPose ? Math.PI / 2 : 0);
       avatar.sprite.setFlipX(facing < 0);
       avatar.tag.setText(seat.text);

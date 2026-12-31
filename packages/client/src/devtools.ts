@@ -37,6 +37,8 @@ interface SelfNumbers extends PeerNumbers {
 interface DevtoolPose {
   rotation: number;
   texture: string;
+  /** the frame the sprite wears: an atlas frame key for the hero body, the texture key for a boot-drawn pose */
+  frame: string;
   /** world y of the sprite's lowest drawn pixel — how a test checks the lying body still sits on the ground */
   bottom: number;
 }

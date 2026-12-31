@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { MAIN_WORLD, SOUND_FADE_MS } from '@slopstory/shared';
+import { HERO_SETS } from '../src/heroFrames';
 import { bake } from '../tools/generate-assets';
 import { decodePng } from '../tools/png';
 
@@ -20,15 +21,13 @@ const HERO_FRAME = 'walk_1_pass';
 const BAND = 'pxl-fore';
 
 /**
- * Everything the atlas ships that no code draws yet: the designer's hero actions (the avatar is
- * still the ten boot-drawn rectangles), the bramble shrub and the four parallax bands. A frame that
- * starts being drawn has to leave this list, and that is the point of the list.
+ * Everything the atlas ships that no code draws yet: the two hero hurt frames (no sim state asks for
+ * one), the bramble shrub and the four parallax bands. The idle, walk, jump, climb and attack frames
+ * left this list when #97 put the body on them; the four world recipes are drawn as textures of their
+ * own and are named apart. A frame that starts being drawn has to leave this list, and that is the
+ * point of the list.
  */
 const ATLAS_FRAMES_NOT_YET_CONSUMED = [
-  'attack_0_windup',
-  'attack_1_swing',
-  'attack_2_hold',
-  'attack_3_recover',
   'bramble_die',
   'bramble_hurt',
   'bramble_idle_0',
@@ -37,26 +36,12 @@ const ATLAS_FRAMES_NOT_YET_CONSUMED = [
   'bramble_walk_1',
   'bramble_walk_2',
   'bramble_walk_3',
-  'climb_0',
-  'climb_1',
-  'fall',
   'hurt_0',
   'hurt_1',
-  'idle_0',
-  'idle_1',
-  'idle_2',
-  'idle_3_blink',
-  'jump_hold',
-  'jump_rise',
-  'land',
   'pxl-far',
   'pxl-fore',
   'pxl-mid',
   'pxl-near',
-  'walk_0_contact',
-  'walk_1_pass',
-  'walk_2_contact',
-  'walk_3_pass',
 ];
 
 /** The generator-owned recipes — the only atlas keys the game asks for a texture of today. */
@@ -158,16 +143,23 @@ interface Layer {
 }
 interface Frame {
   name: string;
+  ms: number;
   rows: string[];
 }
 interface Design {
-  heroCanvas: { srcW: number; srcH: number };
-  mobCanvas: { srcW: number; srcH: number };
+  heroCanvas: { srcW: number; srcH: number; cssW: number; cssH: number };
+  mobCanvas: { srcW: number; srcH: number; cssW: number; cssH: number };
   layers: Layer[];
   frames: Record<string, Frame[]>;
 }
 interface AtlasLayout {
   frames: Record<string, { frame: { x: number; y: number; w: number; h: number } }>;
+}
+/** What the manifest promises the client about the art it baked. */
+interface AtlasManifest {
+  sets: Record<string, string[]>;
+  frameMs: Record<string, number>;
+  heroScale: { w: number; h: number };
 }
 
 const design = JSON.parse(
@@ -202,6 +194,20 @@ function bakeInFreshProcess(outDir: string): void {
 
 function tempDir(): string {
   return mkdtempSync(path.join(os.tmpdir(), 'world-atlas-'));
+}
+
+/** The manifest's frames for one set: a set the manifest does not ship is a broken contract. */
+function setOf(manifest: AtlasManifest, set: string): string[] {
+  const frames = manifest.sets[set];
+  if (frames === undefined) throw new Error(`the manifest ships no ${set} set`);
+  return frames;
+}
+
+/** Every file under `dir`, recursively — the sources a rule must not reach into. */
+function sourcesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? sourcesUnder(path.join(dir, entry.name)) : [path.join(dir, entry.name)],
+  );
 }
 
 /** The colour tokens, read straight out of the design system's `:root`. */
@@ -448,16 +454,72 @@ describe('the world atlas', () => {
     expect(keys.filter((key) => !designed.includes(key))).toEqual([]);
   });
 
-  it('draws nothing out of the atlas but the four recipes, and ships every other frame unused', () => {
+  it('draws nothing out of the atlas as its own texture but the four recipes, and ships every frame the hero never wears', () => {
     const layout = JSON.parse(
       readAsset(committedDir, 'world.json').toString('utf8'),
     ) as AtlasLayout;
+    const manifest = JSON.parse(
+      readAsset(committedDir, 'atlas-manifest.json').toString('utf8'),
+    ) as AtlasManifest;
     const keys = Object.keys(layout.frames);
+    // the hero's own art is drawn IN PLACE off the atlas, so the atlas ships both what is worn and
+    // what is not: only the four recipes are cut out of it as textures of their own
+    const worn = HERO_SETS.map((set) => setOf(manifest, set)).flat();
+    const shipped = [...worn, ...ATLAS_FRAMES_NOT_YET_CONSUMED];
     expect(keys.filter((key) => !ATLAS_RECIPE_KEYS.includes(key)).sort()).toEqual(
-      [...ATLAS_FRAMES_NOT_YET_CONSUMED].sort(),
+      [...shipped].sort(),
     );
-    expect(ATLAS_FRAMES_NOT_YET_CONSUMED.filter((key) => !keys.includes(key))).toEqual([]);
+    expect(shipped.filter((key) => !keys.includes(key))).toEqual([]);
     expect(ATLAS_RECIPE_KEYS.filter((key) => !keys.includes(key))).toEqual([]);
+    // nothing worn is listed as unused, and nothing unused is a hero frame the game could wear
+    expect(ATLAS_FRAMES_NOT_YET_CONSUMED.filter((key) => worn.includes(key))).toEqual([]);
+  });
+
+  it('names the sets in the order they were authored and times every designed frame of its own', () => {
+    const manifest = JSON.parse(
+      readAsset(committedDir, 'atlas-manifest.json').toString('utf8'),
+    ) as AtlasManifest;
+
+    // every frames.json frame, hero and mob alike, and nothing else: the four recipes declare no ms
+    const designed: string[] = [];
+    for (const list of Object.values(design.frames))
+      for (const frame of list) designed.push(frame.name);
+    expect(Object.keys(manifest.frameMs).sort()).toEqual([...designed].sort());
+    expect(ATLAS_RECIPE_KEYS.filter((key) => key in manifest.frameMs)).toEqual([]);
+    for (const [setKey, list] of Object.entries(design.frames)) {
+      for (const frame of list) {
+        expect(manifest.frameMs[frame.name], `${setKey}/${frame.name}`).toBe(frame.ms);
+      }
+    }
+
+    // every set, keys sorted, each array in frames.json's DECLARED order — the atlas's own key order
+    // is alphabetical, so this is the only committed place the jump's cadence exists
+    expect(Object.keys(manifest.sets)).toEqual([...Object.keys(design.frames)].sort());
+    for (const set of ['idle', 'walk', 'jump', 'climb', 'attack']) {
+      expect(setOf(manifest, set), set).toEqual(design.frames[set]!.map((frame) => frame.name));
+    }
+    expect(setOf(manifest, 'jump')).toEqual(['jump_rise', 'jump_hold', 'fall', 'land']);
+    const jumpSorted = [...setOf(manifest, 'jump')].sort();
+    expect(setOf(manifest, 'jump')).not.toEqual(jumpSorted);
+
+    // the hero frames bake at source size and draw at the design's CSS size: that ratio is the contract
+    expect(manifest.heroScale).toEqual({
+      w: design.heroCanvas.cssW / design.heroCanvas.srcW,
+      h: design.heroCanvas.cssH / design.heroCanvas.srcH,
+    });
+  });
+
+  it('leaves the simulation alone: no atlas frame name is read under packages/shared', () => {
+    const layout = JSON.parse(
+      readAsset(committedDir, 'world.json').toString('utf8'),
+    ) as AtlasLayout;
+    for (const file of sourcesUnder(path.join(repoRoot, 'packages/shared/src'))) {
+      const source = readFileSync(file, 'utf8');
+      for (const key of Object.keys(layout.frames)) {
+        const named = new RegExp(`["'\`]${key}["'\`]`).test(source);
+        expect(named, `${path.relative(repoRoot, file)} reads the art frame ${key}`).toBe(false);
+      }
+    }
   });
 
   it('paints each recipe from the token its rect names, at the size the game draws it', () => {

@@ -388,6 +388,29 @@ it('the slime lays a player flat on the idle art and the respawn stands them who
   await slopReady(tab.page);
   const id = (await state(tab.page)).id;
 
+  // the walk set the atlas ships — a running body must wear it, never a boot-drawn rectangle
+  const WALK_SET = ['walk_0_contact', 'walk_1_pass', 'walk_2_contact', 'walk_3_pass'];
+  const IDLE_SET = ['idle_0', 'idle_1', 'idle_2', 'idle_3_blink'];
+  const runFrames: string[] = [];
+  // a deliberate stretch of running first: the slime patrols toward the spawn and could reach a body
+  // that never ran, which would leave the walk cycle unsampled rather than wrong
+  const runRightBy = Date.now() + 700;
+  await hold(tab.page, [1, false, false, false]);
+  while (Date.now() < runRightBy) {
+    const running = await state(tab.page);
+    const worn = await tab.page.evaluate((pid: string) => window.__slop!.pose(pid), id);
+    if (worn && running.anim === 'run') runFrames.push(worn.frame);
+    await wait(40);
+  }
+  await release(tab.page);
+  // criterion 1 through the real path: a moving body wears the walk set and cycles it
+  expect(runFrames.length, 'the body never ran').toBeGreaterThan(5);
+  expect(
+    runFrames.filter((frame) => !WALK_SET.includes(frame)),
+    'a running body wears something off the walk set',
+  ).toEqual([]);
+  expect(new Set(runFrames).size, 'the walk set never advanced past one frame').toBeGreaterThan(1);
+
   // walk into the slime until the wire calls the death: hp steps to 0 and the anim reads dead
   const touchBy = Date.now() + 60_000;
   for (;;) {
@@ -424,13 +447,15 @@ it('the slime lays a player flat on the idle art and the respawn stands them who
   void held;
   await release(tab.page); // before the respawn lands, or the still-held jump makes them hop off spawn
 
-  // the flat pose is the idle art on its side: the same texture key a standing idle wears, no new asset
+  // the flat pose is the idle art on its side: the idle set's first atlas frame, off the committed
+  // atlas — the same art a standing body wears, no boot-drawn rectangle and no new asset
   const flat = await poll(
     () => tab.page.evaluate((pid: string) => window.__slop!.pose(pid), id),
     (p) => p !== undefined && Math.abs(p.rotation) > 1,
     'the body lies flat',
   );
-  expect(flat!.texture).toBe('avatar-idle-local');
+  expect(flat!.texture).toBe('world');
+  expect(flat!.frame).toBe('idle_0');
   // the same seat: rotating the box takes its height out of the vertical, so without the centre
   // compensation the lying body floats 12 px above the grass the standing feet occupied
   const corpse = await state(tab.page);
@@ -448,6 +473,16 @@ it('the slime lays a player flat on the idle art and the respawn stands them who
   expect(Math.abs(atSpawn.serverX - MAIN_WORLD.spawn.x)).toBeLessThan(PLAYER_W);
   expect(atSpawn.y).toBe(GROUND_Y);
   expect(atSpawn.anim).toBe('idle');
+
+  // the standing counterpart, on the same page: the body is back on its feet in an idle-set atlas
+  // frame, with its feet on the same baseline the flat pose's underside held
+  const standing = await poll(
+    () => tab.page.evaluate((pid: string) => window.__slop!.pose(pid), id),
+    (p) => p !== undefined && p.rotation === 0 && IDLE_SET.includes(p.frame),
+    'the standing body wears an idle-set atlas frame',
+  );
+  expect(standing!.texture).toBe('world');
+  expect(Math.abs(standing!.bottom - (atSpawn.y + PLAYER_H))).toBeLessThan(2);
 
   // and the keys answer again
   await driveUntil(
@@ -2225,11 +2260,13 @@ interface SlopTexture {
 const texturesIn = (page: Page): Promise<Record<string, SlopTexture>> =>
   page.evaluate(() => window.__slop!.textures());
 const WORLD_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile', 'mob-slime'];
-const POSE_KEYS = ['idle', 'run', 'jump', 'climb', 'attack'].flatMap((pose) =>
+const POSE_KEYS = ['jump', 'climb', 'attack'].flatMap((pose) =>
   ['local', 'remote'].map((who) => `avatar-${pose}-${who}`),
 );
+// the hero body is drawn from these atlas regions in place, so they are regions a test can name
+const HERO_BODY_KEYS = ['idle_0', 'walk_0_contact', 'jump_rise', 'climb_0', 'attack_0_windup'];
 
-it('the world is drawn out of the committed atlas and only the ten poses are still boot-drawn', async () => {
+it('the world is drawn out of the committed atlas and only the six poses are still boot-drawn', async () => {
   const tab = await open('atlas-world', BASE_URL(dev.port));
   await slopReady(tab.page);
 
@@ -2250,13 +2287,25 @@ it('the world is drawn out of the committed atlas and only the ten poses are sti
   for (const key of POSE_KEYS) {
     expect(textures[key]?.source, `${key} is not a rectangle drawn at boot`).toBe('canvas');
   }
-  // exactly the ten, not merely at least them: an eleventh boot-drawn world rectangle is the defect
+  for (const key of HERO_BODY_KEYS) {
+    expect(textures[key]?.source, `${key} is not a region of the committed atlas`).toBe('atlas');
+  }
+  // the two boot-drawn rectangles #97 deleted must not come back on either identity
+  for (const key of [
+    'avatar-idle-local',
+    'avatar-idle-remote',
+    'avatar-run-local',
+    'avatar-run-remote',
+  ]) {
+    expect(textures, `${key} is boot-drawn again`).not.toHaveProperty(key);
+  }
+  // exactly the six, not merely at least them: a seventh boot-drawn world rectangle is the defect
   expect(
     Object.entries(textures)
       .filter(([, seen]) => seen.source === 'canvas')
       .map(([key]) => key)
       .sort(),
-    'the boot-drawn set is not exactly the ten poses',
+    'the boot-drawn set is not exactly the six poses',
   ).toEqual([...POSE_KEYS].sort());
   expect(
     Object.entries(textures).filter(([, seen]) => seen.source === 'missing'),

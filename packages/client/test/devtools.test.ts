@@ -30,7 +30,9 @@ interface SelfNumbers {
 
 interface Slop {
   self(): SelfNumbers | undefined;
-  pose(id: string): { rotation: number; texture: string } | undefined;
+  pose(
+    id: string,
+  ): { rotation: number; texture: string; frame: string; bottom: number } | undefined;
   sound(): DevtoolSound;
 }
 
@@ -110,9 +112,12 @@ describe('__slop.self', () => {
 });
 
 describe('__slop.pose', () => {
-  it('reports what the sprite really wears and how it lies', () => {
+  it('reports the atlas frame the body really wears and how it lies', () => {
+    // the flat pose is the idle set's first atlas frame on its side, worn off the committed atlas
     const pose = (id: string) =>
-      id === 'seat-1' ? { rotation: Math.PI / 2, texture: 'avatar-idle-local' } : undefined;
+      id === 'seat-1'
+        ? { rotation: Math.PI / 2, texture: 'world', frame: 'idle_0', bottom: 640 }
+        : undefined;
     const slop = install(
       {
         level: 1,
@@ -126,7 +131,12 @@ describe('__slop.pose', () => {
       },
       pose,
     );
-    expect(slop.pose('seat-1')).toEqual({ rotation: Math.PI / 2, texture: 'avatar-idle-local' });
+    expect(slop.pose('seat-1')).toEqual({
+      rotation: Math.PI / 2,
+      texture: 'world',
+      frame: 'idle_0',
+      bottom: 640,
+    });
     expect(slop.pose('nobody')).toBeUndefined();
   });
 });

@@ -2,5 +2,89 @@
   "framesJson": "7c172d55ea8e3875bdbddee59420cf663e0d0a9fda4d2784dcad1d339449583e",
   "spritesCss": "1ab4c1b715ccc16629d399ecc845eea8e5b85c17d78dbc9ecef66c2ed49230e3",
   "tokensCss": "4fb67eec4796950051078bd2950880d58b673ce0266449ecb781e2dfe512b422",
-  "generator": "dadfa75d02eb28545cb783b5c47d60072f1608daba39d38cf7b6d420f275c6a7"
+  "generator": "f5bd917afec14d82cacfd01523b75799f6a81e9c78f4dd8689de9eb5b618eddf",
+  "sets": {
+    "attack": [
+      "attack_0_windup",
+      "attack_1_swing",
+      "attack_2_hold",
+      "attack_3_recover"
+    ],
+    "climb": [
+      "climb_0",
+      "climb_1"
+    ],
+    "hurt": [
+      "hurt_0",
+      "hurt_1"
+    ],
+    "idle": [
+      "idle_0",
+      "idle_1",
+      "idle_2",
+      "idle_3_blink"
+    ],
+    "jump": [
+      "jump_rise",
+      "jump_hold",
+      "fall",
+      "land"
+    ],
+    "mob:die": [
+      "bramble_die"
+    ],
+    "mob:hurt": [
+      "bramble_hurt"
+    ],
+    "mob:idle": [
+      "bramble_idle_0",
+      "bramble_idle_1"
+    ],
+    "mob:walk": [
+      "bramble_walk_0",
+      "bramble_walk_1",
+      "bramble_walk_2",
+      "bramble_walk_3"
+    ],
+    "walk": [
+      "walk_0_contact",
+      "walk_1_pass",
+      "walk_2_contact",
+      "walk_3_pass"
+    ]
+  },
+  "frameMs": {
+    "attack_0_windup": 90,
+    "attack_1_swing": 70,
+    "attack_2_hold": 70,
+    "attack_3_recover": 100,
+    "bramble_die": 120,
+    "bramble_hurt": 90,
+    "bramble_idle_0": 260,
+    "bramble_idle_1": 260,
+    "bramble_walk_0": 90,
+    "bramble_walk_1": 90,
+    "bramble_walk_2": 90,
+    "bramble_walk_3": 90,
+    "climb_0": 160,
+    "climb_1": 160,
+    "fall": 140,
+    "hurt_0": 90,
+    "hurt_1": 90,
+    "idle_0": 240,
+    "idle_1": 240,
+    "idle_2": 240,
+    "idle_3_blink": 120,
+    "jump_hold": 140,
+    "jump_rise": 120,
+    "land": 100,
+    "walk_0_contact": 66,
+    "walk_1_pass": 66,
+    "walk_2_contact": 66,
+    "walk_3_pass": 66
+  },
+  "heroScale": {
+    "w": 2,
+    "h": 2
+  }
 }

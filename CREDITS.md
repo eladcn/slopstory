@@ -1,8 +1,10 @@
 # Credits
 
-Every visual in this project is generated in code by the team: the player avatars are still drawn at boot
+Every visual in this project is generated in code by the team: three player poses — jump, climb and
+attack — are still drawn at boot
 (`packages/client/src/scenes/BootScene.ts`, drawing the colours declared in `design/system/tokens.css`),
-and everything else the world shows — its tiles, its ladder rungs and the mob — arrives as committed
+while the hero stands, walks, jumps and swings on the atlas's own frames, and everything else the world
+shows — its tiles, its ladder rungs and the mob — arrives as committed
 files, listed below with its source, author and licence. The one committed file the team did not make is
 the map's theme, named in the same list.
 
@@ -10,7 +12,9 @@ Font and engine credits: Phaser (MIT), Colyseus (MIT), Vite (MIT), Express (MIT)
 
 The committed atlas files are baked by `packages/client/tools/generate-assets.ts` out of two kinds of
 source. The designed frames come from `design/world/frames.json` (colour codes read from
-`design/world/sprites.css`, values from `design/system/tokens.css`). The four world textures
+`design/world/sprites.css`, values from `design/system/tokens.css`) — the hero's own idle, walk, jump,
+climb and attack frames among them, which are the art the body now wears, their set order and per-frame
+cadence baked into the manifest beside them. The four world textures
 `ground-cap`, `loam-tile`, `ladder-tile` and `mob-slime` are generator-owned recipes: their rects are
 written in the generator and every colour is still a `design/system/tokens.css` `:root` token, so
 `design/world/frames.json` names none of them. Those four cells bake at drawn (CSS) pixel size —

@@ -30,9 +30,15 @@ const SHELF_WIDTH = 1024;
 const PADDING = 1;
 const TRANSPARENT = '.';
 
-interface Canvas {
+interface Size {
   srcW: number;
   srcH: number;
+}
+interface Canvas extends Size {
+  srcW: number;
+  srcH: number;
+  cssW: number;
+  cssH: number;
 }
 interface Rect {
   x: number;
@@ -269,7 +275,7 @@ function rgbOf(hex: string, token: string): [number, number, number] {
   return [channel(0), channel(2), channel(4)];
 }
 
-function newCell(key: string, canvas: Canvas): Cell {
+function newCell(key: string, canvas: Size): Cell {
   return {
     key,
     width: canvas.srcW,
@@ -520,6 +526,15 @@ export function bake(outDir: string): void {
         ]),
     ),
   };
+  // The art contract the client reads at runtime: which frames make each set (IN the order they are
+  // authored — order IS cadence, and the atlas's own key order is alphabetical), how long each frame
+  // is worn, and how big the hero frames draw. Vite serves no design/ file, so this is their home.
+  const sets: Record<string, string[]> = {};
+  const frameMs: Record<string, number> = {};
+  for (const [setKey, list] of sortedEntries(frames.frames)) {
+    sets[setKey] = list.map((frame) => frame.name);
+    for (const frame of list) frameMs[frame.name] = frame.ms;
+  }
   const manifest = {
     framesJson: sha256(framesBytes),
     spritesCss: sha256(spritesBytes),
@@ -528,6 +543,12 @@ export function bake(outDir: string): void {
       readFileSync(path.join(toolsDir, 'generate-assets.ts')),
       readFileSync(path.join(toolsDir, 'png.ts')),
     ),
+    sets: Object.fromEntries(sortedEntries(sets)),
+    frameMs: Object.fromEntries(sortedEntries(frameMs)),
+    heroScale: {
+      w: frames.heroCanvas.cssW / frames.heroCanvas.srcW,
+      h: frames.heroCanvas.cssH / frames.heroCanvas.srcH,
+    },
   };
 
   mkdirSync(outDir, { recursive: true });
