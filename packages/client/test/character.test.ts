@@ -343,6 +343,18 @@ describe('character creation', () => {
     expect(dialog(m)).not.toBeNull(); // the dialog stays open
     expect(text(foot(m))).toBe('Pick another name — the look is kept');
     expect(m.created).toEqual([]); // nothing was created, nothing starts
+
+    // the taken state, before the next keystroke: the hint is the slot that is hidden and the
+    // description aims at the error, so this pins the transition rather than one moment
+    expect(hint(m).hidden).toBe(true);
+    expect(nameInput(m).getAttribute('aria-describedby')).toBe(errorEl(m).id);
+
+    type(m, 'Pipp'); // one more keystroke: the input handler routes the recovery through clearRefusal()
+
+    expect(hint(m).hidden).toBe(false);
+    expect(hint(m).style.display).toBe(''); // hiding is the pair, so the recovery must clear both
+    expect(text(hint(m))).toMatch(/characters left$/); // the live counter is readable again
+    expect(nameInput(m).getAttribute('aria-describedby')).toBe(hint(m).id);
     m.creation.unmount();
   });
 

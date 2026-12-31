@@ -194,6 +194,7 @@ export function mountCharacterCreation(
 
   function clearRefusal(): void {
     hide(error, true);
+    hide(hint, false); // the pair, so repointing aria-describedby never aims it at a display:none node
     error.textContent = '';
     nameInput.removeAttribute('aria-invalid');
     nameInput.setAttribute('aria-describedby', hint.id);
