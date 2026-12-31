@@ -90,10 +90,11 @@ const ABORTED_ATLAS = new RegExp(
   String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\/assets\/world\.(png|json)$`,
 );
 
-/** This tab is taken offline on purpose mid-case, so Chrome's synthetic 524 for the requests the network
- * cannot answer is the case working, the same way the gate's cold 401 is. */
+/** This tab is taken offline on purpose mid-case, so Chrome's own line for a request the network cannot
+ * answer — the synthetic 524, or the connection error it hands a `fetch` — is the case working, the same
+ * way the gate's cold 401 is. Which of the two it logs depends on where the offline window lands. */
 const OFFLINE_524 = new RegExp(
-  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\b524 \(unknown\)`,
+  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*(\b524 \(unknown\)|net::ERR_INTERNET_DISCONNECTED)`,
 );
 
 /** The page opens on the account gate, so a smoke tab enters the way a visitor does: as a guest. */
