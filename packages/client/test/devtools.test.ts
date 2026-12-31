@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { installDevtools } from '../src/devtools';
+import { installDevtools, type DevtoolSound } from '../src/devtools';
 import { type Prediction } from '../src/prediction';
 import { type Room } from '@colyseus/sdk';
 
@@ -25,9 +25,14 @@ interface SelfNumbers {
 interface Slop {
   self(): SelfNumbers | undefined;
   pose(id: string): { rotation: number; texture: string } | undefined;
+  sound(): DevtoolSound;
 }
 
-function install(entry: WireEntry | undefined, pose?: (id: string) => unknown): Slop {
+function install(
+  entry: WireEntry | undefined,
+  pose?: (id: string) => unknown,
+  sound?: () => DevtoolSound,
+): Slop {
   const room = {
     sessionId: 'seat-1',
     state: {
@@ -41,6 +46,7 @@ function install(entry: WireEntry | undefined, pose?: (id: string) => unknown): 
     (pose ?? (() => undefined)) as never,
     () => [],
     () => ({}),
+    sound ?? (() => ({ muted: false, playCount: 0, blocked: false })),
     () => undefined,
   );
   return (globalThis as { window: { __slop: Slop } }).window.__slop;
@@ -68,5 +74,29 @@ describe('__slop.pose', () => {
     const slop = install({ level: 1, exp: 0, hp: 0, maxHp: 60, anim: 'dead' }, pose);
     expect(slop.pose('seat-1')).toEqual({ rotation: Math.PI / 2, texture: 'avatar-idle-local' });
     expect(slop.pose('nobody')).toBeUndefined();
+  });
+});
+
+describe('__slop.sound', () => {
+  it("reports the engine's own account: the mute, the plays, the bed and its window", () => {
+    const slop = install({ level: 1, exp: 0, hp: 0, maxHp: 60, anim: 'idle' }, undefined, () => ({
+      muted: true,
+      playCount: 1,
+      theme: 'fernhollow-glade',
+      blocked: false,
+      loop: { startSec: 107.263, fadeSec: 0.4 },
+    }));
+    expect(slop.sound()).toEqual({
+      muted: true,
+      playCount: 1,
+      theme: 'fernhollow-glade',
+      blocked: false,
+      loop: { startSec: 107.263, fadeSec: 0.4 },
+    });
+  });
+
+  it('answers for a page whose engine never mounted: silent, unmuted and unblocked', () => {
+    const slop = install({ level: 1, exp: 0, hp: 0, maxHp: 60, anim: 'idle' });
+    expect(slop.sound()).toEqual({ muted: false, playCount: 0, blocked: false });
   });
 });

@@ -11,8 +11,9 @@ import {
   kindOfMonsterId,
 } from '@slopstory/shared';
 import Phaser from 'phaser';
+import { audioEngine, loopPoints, type AudioEngine } from '../audio';
 import { mountChannelList, type ChannelList } from '../channels';
-import { createHud, type Hud, type MobBar, wireRoom } from '../hud';
+import { createHud, type Hud, type MobBar, syncSound, wireRoom, wireSound } from '../hud';
 import { tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
 import { installDevtools, type DevtoolTexture } from '../devtools';
@@ -73,6 +74,12 @@ export class GameScene extends Phaser.Scene {
   private engaged?: { id: string; at: number };
   /** The last progression numbers seen for this seat: a rise from here is the server's award arriving. */
   private lastSelf?: { level: number; exp: number; maxHp: number };
+  /** Read at use, not at construction: the scene is built inside `new Phaser.Game`, before the engine exists. */
+  private get audio(): AudioEngine | undefined {
+    return audioEngine();
+  }
+  /** The one-gesture resume, kept so `shutdown` can drop both arms. */
+  private wake?: () => void;
 
   constructor() {
     super('game');
@@ -99,6 +106,22 @@ export class GameScene extends Phaser.Scene {
       url: location.origin,
     });
     this.hud.setOnReconnect(() => void this.reconnect());
+
+    // armed unconditionally — while blocked, before the first snapshot, muted too: the player who never finds
+    // the Enable sound button must not be punished for it
+    const theme = MAIN_WORLD.theme;
+    if (theme) {
+      this.wake = wireSound(this.hud, () => this.audio, theme);
+      document.addEventListener('keydown', this.wake, { once: true });
+      document.addEventListener('pointerdown', this.wake, { once: true });
+    }
+
+    this.hud.setOnMute(() => {
+      const eng = this.audio;
+      if (!eng) return;
+      eng.setMuted(!eng.muted());
+      syncSound(this.hud, eng);
+    });
 
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.keys = this.input.keyboard!.addKeys('A,D,W,S,J,Z') as Record<
@@ -234,9 +257,40 @@ export class GameScene extends Phaser.Scene {
             .filter((obj): obj is Phaser.GameObjects.Text => obj instanceof Phaser.GameObjects.Text)
             .map((tag) => String(tag.text)),
         readTextures,
+        () => {
+          const eng = this.audio;
+          return {
+            muted: eng?.muted() ?? false,
+            playCount: eng?.playCount() ?? 0,
+            theme: eng?.theme(),
+            blocked: eng?.blocked() ?? false,
+            loop: eng?.loop(),
+          };
+        },
         () => this.channels?.snapshot(),
       );
     }
+  }
+
+  /** Phaser calls this when the scene goes down; the two gesture arms are the scene's own listeners to drop. */
+  shutdown(): void {
+    const wake = this.wake;
+    if (!wake) return;
+    this.wake = undefined;
+    document.removeEventListener('keydown', wake);
+    document.removeEventListener('pointerdown', wake);
+  }
+
+  /**
+   * The bed starts itself once the world is up: the engine's per-key idempotence is the "once", so a
+   * reconnect or a second gesture cannot stack a second one. The window comes from the pure rule only.
+   */
+  private startTheme(): void {
+    const eng = this.audio;
+    const theme = MAIN_WORLD.theme;
+    if (!eng || !theme) return;
+    eng.playTheme(theme.key, loopPoints(theme.durationSec, theme.loopFadeMs));
+    syncSound(this.hud, eng);
   }
 
   private async reconnect(): Promise<void> {
@@ -296,6 +350,9 @@ export class GameScene extends Phaser.Scene {
     // the frames before the first state message have no players map: input flows, sync waits
     const players = prediction.players();
     if (!players) return;
+
+    // the first snapshot is the world's cue: the tab that never clicks hears its theme from here
+    this.startTheme();
 
     const live = new Set<string>();
     let self: NetPlayer | undefined; // this seat's own entry, read once per frame off the same patch the body is drawn from

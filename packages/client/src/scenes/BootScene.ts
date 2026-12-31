@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { PLAYER_H, PLAYER_W } from '@slopstory/shared';
+import { MAIN_WORLD, PLAYER_H, PLAYER_W } from '@slopstory/shared';
 import { reportArtFailure } from '../hud';
 import { token, tokenColor } from '../tokens';
 
@@ -16,10 +16,15 @@ export class BootScene extends Phaser.Scene {
   }
 
   preload(): void {
-    this.load.once('loaderror', () => {
+    // an audio file reports the same loaderror as the atlas, and a missing theme is silence, not a lost world:
+    // the art dialog stays the atlas's own
+    this.load.once('loaderror', (file?: { type?: string }) => {
+      if (file?.type === 'audio') return;
       this.artFailed = true;
     });
     this.load.atlas(WORLD_ATLAS, '/assets/world.png', '/assets/world.json');
+    const theme = MAIN_WORLD.theme;
+    if (theme) this.load.audio(theme.key, '/assets/audio/' + theme.file);
   }
 
   create(): void {

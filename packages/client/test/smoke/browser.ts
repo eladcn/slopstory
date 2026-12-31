@@ -37,6 +37,9 @@ export function launchBrowser(): Promise<Browser> {
       '--disable-dev-shm-usage',
       '--use-gl=swiftshader',
       '--enable-unsafe-swiftshader',
+      // the theme is started by the page's own cue rather than by a gesture, and a suspended context would
+      // report a browser that withholds audio in every tab, which is not what any case here is about
+      '--autoplay-policy=no-user-gesture-required',
     ],
   });
 }
