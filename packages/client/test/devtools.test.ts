@@ -41,6 +41,7 @@ function install(entry: WireEntry | undefined, pose?: (id: string) => unknown): 
     (pose ?? (() => undefined)) as never,
     () => [],
     () => ({}),
+    () => undefined,
   );
   return (globalThis as { window: { __slop: Slop } }).window.__slop;
 }

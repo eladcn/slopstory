@@ -17,6 +17,8 @@ import {
   HP_BASE,
   HP_PER_LEVEL,
   MAIN_WORLD,
+  MAX_CHANNELS,
+  MAX_PLAYERS,
   MONSTER_KINDS,
   MONSTER_RESPAWN_MS,
   PATROL_SPEED,
@@ -28,12 +30,12 @@ import {
   RUN_SPEED,
   TICK_MS,
   VIEWPORT_W,
-  expToNext,
 } from '@slopstory/shared';
 import { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../../server/test/helpers/server';
 import { launchBrowser, openPage, poll, type SmokePage } from './browser';
+import { type ChannelSnapshot } from '../../src/channels';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
@@ -85,6 +87,12 @@ const DESIGNED_PROBE_401 = /Failed to load resource:.*\bauth\/me$/;
  * working; the gate's designed 401 is still forgiven too. */
 const ABORTED_ATLAS = new RegExp(
   String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\/assets\/world\.(png|json)$`,
+);
+
+/** This tab is taken offline on purpose mid-case, so Chrome's synthetic 524 for the requests the network
+ * cannot answer is the case working, the same way the gate's cold 401 is. */
+const OFFLINE_524 = new RegExp(
+  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\b524 \(unknown\)`,
 );
 
 /** The page opens on the account gate, so a smoke tab enters the way a visitor does: as a guest. */
@@ -1746,6 +1754,278 @@ it('an atlas that never arrives reports the art failure instead of starting the 
   // create() returned before the game scene ran, so nothing was drawn and no devtools were installed
   expect(await tab.page.evaluate(() => typeof window.__slop)).toBe('undefined');
 }, 90_000);
+
+// ---------------------------------------------------------------------------
+// The channel list (#59). One case, two real tabs, every dialog key a real key press: the dialog is
+// read only through the devtools seam, the populations only through the server's own GET /channels.
+// ---------------------------------------------------------------------------
+
+/** the key design/world/README.md gives the list, and the two channels this case travels between */
+const CHANNEL_KEY = 'KeyC';
+const HOME = 1;
+const AWAY = 2;
+/** a staged run that must not move the body while the list is up, and must move it again once it is gone */
+const RUN: Held = [1, false, false, false];
+const RUN_PX = 8;
+/** an unpaused body walks ~90 px in this window: only the paused gate keeps it put */
+const PAUSED_MS = 600;
+/** the box is two cores and an offline tab has a keepalive window to run out before the HUD speaks */
+const OFFLINE_MS = 30_000;
+const REJOIN_MS = 30_000;
+
+/** puppeteer's own key names, which are the KeyboardEvent codes the design's keys are written in */
+type KeyName = Parameters<Page['keyboard']['press']>[0];
+const press = (page: Page, keyName: KeyName): Promise<unknown> => page.keyboard.press(keyName);
+const channelsOf = (page: Page) => page.evaluate(() => window.__slop!.channels());
+const wireChannel = (page: Page): Promise<number | undefined> =>
+  page.evaluate(() => window.__slop!.channel());
+/** A killed mob leaves the wire for `MONSTER_RESPAWN_MS`, so its absence is waited out rather than read
+ * as "the mob stopped" — an earlier case in this file is exactly what puts it in that window. */
+const mobAt = async (page: Page): Promise<number> =>
+  poll(
+    async () => (await monstersIn(page))[0]?.x ?? Number.NaN,
+    (x) => Number.isFinite(x),
+    'a mob on the wire to watch behind the scrim',
+  );
+
+/** the server's own populations, read from the page over the same wire the dialog polls */
+async function serverCounts(page: Page): Promise<Map<number, number>> {
+  const rows = await page.evaluate(async () => {
+    const answer = await fetch('/channels');
+    return (await answer.json()) as Array<{ channel: number; players: number }>;
+  });
+  return new Map(rows.map((r) => [r.channel, r.players]));
+}
+
+const countOf = async (page: Page, channel: number): Promise<number> =>
+  (await serverCounts(page)).get(channel) ?? -1;
+
+const printedPops = (counts: Map<number, number>): string =>
+  Array.from({ length: MAX_CHANNELS }, (_, i) => `${counts.get(i + 1) ?? 0}/${MAX_PLAYERS}`).join();
+
+/** the dialog is up and its first poll has answered with numbers rather than skeletons */
+async function listIsLive(page: Page): Promise<ChannelSnapshot> {
+  const opened = await poll(
+    () => channelsOf(page),
+    (s) =>
+      s?.open === true &&
+      s.rows.length === MAX_CHANNELS &&
+      s.rows.every((r) => r.pop !== null && (r.pill !== null || r.here !== null)),
+    'the channel list open with its poll answered',
+  );
+  if (!opened) throw new Error('the channel list never opened');
+  return opened;
+}
+
+/** the body and the mob sampled together, so a torn-down world cannot pass for a paused one */
+async function freeze(page: Page): Promise<{ x: number; mob: number }> {
+  return { x: (await state(page)).x, mob: await mobAt(page) };
+}
+
+/** the HUD's own lost-connection state: its pill says so, or its callout is off screen */
+const hudIsDown = (page: Page): Promise<boolean> =>
+  page.evaluate(
+    () =>
+      (document.querySelector('.hud-right .pill')?.textContent ?? '').includes('Disconnected') ||
+      document.querySelector('[role="alertdialog"]')?.hasAttribute('hidden') === false,
+  );
+
+/** the HUD's own Reconnect control, driven the way the file drives `Play as guest` */
+const clickHudReconnect = (page: Page): Promise<boolean> =>
+  page.evaluate(() => {
+    const button = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+    ].find((b) => b.textContent === 'Reconnect');
+    if (!button) return false;
+    button.click();
+    return true;
+  });
+
+it('two tabs cross into another channel with the keyboard while the map keeps running behind the dialog', async () => {
+  const a = await open('chan-A', BASE_URL(dev.port), OFFLINE_524);
+  const b = await open('chan-B', BASE_URL(dev.port));
+  await slopReady(a.page);
+  await slopReady(b.page);
+  const aid = await a.page.evaluate(() => window.__slop!.state().id);
+  const bid = await b.page.evaluate(() => window.__slop!.state().id);
+  await poll(
+    () => Promise.all([peersIn(a.page), peersIn(b.page)]),
+    ([ap, bp]) => ap.includes(bid) && bp.includes(aid),
+    "both tabs in each other's roster",
+  );
+  expect(await wireChannel(a.page)).toBe(HOME);
+  expect(await wireChannel(b.page)).toBe(HOME);
+
+  await hold(a.page, RUN);
+  await press(a.page, CHANNEL_KEY);
+  const opened = await listIsLive(a.page);
+
+  expect(opened.sub).toBe(`The same map, different players · ${MAX_PLAYERS} per channel`);
+  expect(opened.rows.map((r) => r.no)).toEqual(
+    Array.from({ length: MAX_CHANNELS }, (_, i) => `Ch ${i + 1}`),
+  );
+  expect(opened.rows[HOME - 1]!.here).toBe('You are here');
+  expect(opened.rows[AWAY - 1]!.here).toBeNull();
+  // the numbers on the rows are the server's, printed over the wire entry they came from
+  const counts = await serverCounts(a.page);
+  await poll(
+    () => channelsOf(a.page),
+    (s) => s?.rows.map((r) => r.pop).join() === printedPops(counts),
+    'the dialog to print the server populations',
+  );
+
+  // the list does not stop the world; it stops only this body, run staged or not
+  const parked = await freeze(a.page);
+  await wait(PAUSED_MS);
+  const held = await freeze(a.page);
+  expect(Math.abs(held.x - parked.x), 'the tab walked while the list was up').toBeLessThan(1);
+  expect(Math.abs(held.mob - parked.mob), 'the mob stopped behind the scrim').toBeGreaterThan(1);
+  expect((await peersIn(a.page)).includes(bid), 'the map was torn down').toBe(true);
+
+  // the socket dies under the open list and the HUD's own Reconnect swaps the room beneath it: whatever
+  // ends the dialog, the body must walk again once the world is back
+  await release(a.page);
+  await a.page.setOfflineMode(true);
+  await poll(
+    () => hudIsDown(a.page),
+    (down) => down,
+    "A's HUD to reach its disconnected state",
+    OFFLINE_MS,
+  );
+  await a.page.setOfflineMode(false); // connectivity is restored before any later assertion in this case
+  await poll(
+    () => clickHudReconnect(a.page),
+    (clicked) => clicked,
+    "A's HUD to offer its own Reconnect",
+    REJOIN_MS,
+  );
+  await poll(
+    () => peersIn(a.page),
+    (peers) => peers.includes(bid),
+    "A's roster to hold B again after the reconnect",
+    REJOIN_MS,
+  );
+  // the key is staged again on every sample — the swap takes the old prediction's staged input with it —
+  // and the measure starts on the first running frame, so neither a stale seat nor a respawn is a walk
+  let foot = Number.NaN;
+  await poll(
+    async () => {
+      await hold(a.page, RUN);
+      const s = await state(a.page);
+      if (!Number.isFinite(foot) && s.anim === 'run') foot = s.x;
+      return { ...s, foot };
+    },
+    (s) => s.anim === 'run' && Number.isFinite(s.foot) && s.x - s.foot > RUN_PX,
+    'the body to run again once the reconnect took the room from under the open list',
+    REJOIN_MS,
+  );
+  await release(a.page);
+
+  // the reconnect took the dialog with the room, so it opens again for the close nobody has clicked yet
+  await press(a.page, CHANNEL_KEY);
+  await listIsLive(a.page);
+  const reParked = (await state(a.page)).x;
+  await press(a.page, 'Escape');
+  await poll(
+    () => channelsOf(a.page),
+    (s) => s === undefined || !s.open,
+    'the list to close on Escape',
+  );
+  expect(await wireChannel(a.page), 'Escape moved the tab to another channel').toBe(HOME);
+  expect(
+    Math.abs((await state(a.page)).x - reParked),
+    'the body moved across the open/close',
+  ).toBeLessThan(1);
+  await hold(a.page, RUN);
+  await poll(
+    () => state(a.page),
+    (s) => Math.abs(s.x - reParked) > RUN_PX,
+    'the held input to move the avatar again',
+  );
+  await release(a.page);
+
+  // and now the same six keys commit a join
+  await press(a.page, CHANNEL_KEY);
+  await listIsLive(a.page);
+  await press(a.page, 'ArrowDown');
+  await poll(
+    () => channelsOf(a.page),
+    (s) => s?.button.label === `Join channel ${AWAY}` && s.button.disabled === false,
+    'Ch 2 chosen with a live Join',
+  );
+  await press(a.page, 'Enter');
+  await poll(
+    () => wireChannel(a.page),
+    (c) => c === AWAY,
+    'A on the wire in channel 2',
+  );
+  await poll(
+    () => channelsOf(a.page),
+    (s) => s === undefined || !s.open,
+    'the list to close on the join',
+  );
+  // a room change mints a fresh seat, so the roster is read against the ids of the new rooms
+  const aid2 = await a.page.evaluate(() => window.__slop!.state().id);
+  await poll(
+    () => peersIn(a.page),
+    (peers) => peers.length === 1 && peers[0] === aid2,
+    "A's roster to hold only itself, the tab it left behind gone",
+  );
+  await poll(
+    () => countOf(a.page, AWAY),
+    (n) => n === 1,
+    'the server to count A alone in channel 2',
+  );
+
+  // B is still standing in channel 1, and follows with the same keys
+  await hold(b.page, RUN);
+  await press(b.page, CHANNEL_KEY);
+  const bOpened = await listIsLive(b.page);
+  expect(bOpened.rows[HOME - 1]!.here, "B's own row does not say it is standing there").toBe(
+    'You are here',
+  );
+  const bParked = await freeze(b.page);
+  await wait(PAUSED_MS);
+  const bHeld = await freeze(b.page);
+  expect(Math.abs(bHeld.x - bParked.x), 'B walked while the list was up').toBeLessThan(1);
+  expect(Math.abs(bHeld.mob - bParked.mob), "the mob stopped behind B's scrim").toBeGreaterThan(1);
+
+  await press(b.page, 'ArrowDown');
+  await poll(
+    () => channelsOf(b.page),
+    (s) => s?.button.label === `Join channel ${AWAY}`,
+    'B chose Ch 2',
+  );
+  await press(b.page, 'Enter');
+  await poll(
+    () => wireChannel(b.page),
+    (c) => c === AWAY,
+    'B on the wire in channel 2',
+  );
+  const bid2 = await b.page.evaluate(() => window.__slop!.state().id);
+  await poll(
+    () => peersIn(b.page),
+    (peers) => peers.includes(aid2),
+    'B reads A in channel 2',
+  );
+  await poll(
+    () => peersIn(a.page),
+    (peers) => peers.includes(bid2),
+    'A reads B in channel 2',
+  );
+  // both tabs have left channel 1, so the old room has lost both of them: this is the line a missing
+  // `previous.leave(true)` holds red
+  await poll(
+    () => countOf(b.page, HOME),
+    (n) => n === 0,
+    'channel 1 to be empty',
+  );
+  await poll(
+    () => countOf(b.page, AWAY),
+    (n) => n === 2,
+    'channel 2 to hold both tabs',
+  );
+}, 180_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);

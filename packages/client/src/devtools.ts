@@ -1,5 +1,6 @@
 import { type Room } from '@colyseus/sdk';
 import { kindOfMonsterId, sanitizeInput } from '@slopstory/shared';
+import { type ChannelSnapshot } from './channels';
 import { type Prediction } from './prediction';
 
 interface SelfState {
@@ -56,6 +57,8 @@ declare global {
       pose: (id: string) => DevtoolPose | undefined;
       tags: () => string[];
       textures: () => Record<string, DevtoolTexture>;
+      channels: () => ChannelSnapshot | undefined;
+      channel: () => number | undefined;
       input: (moveX: number, jump: boolean, down?: boolean, up?: boolean, attack?: boolean) => void;
       stop: () => void;
     };
@@ -68,6 +71,7 @@ export function installDevtools(
   readPose: (id: string) => DevtoolPose | undefined,
   tags: () => string[],
   readTextures: () => Record<string, DevtoolTexture>,
+  readChannels: () => ChannelSnapshot | undefined,
 ): void {
   window.__slop = {
     // drawn local position + the server's raw x, so prediction and authority are comparable from the console
@@ -126,6 +130,10 @@ export function installDevtools(
     tags,
     // atlas region or boot-drawn rectangle — the only way a test can tell the two apart from outside
     textures: readTextures,
+    // the channel list as the player sees it, or nothing while it is shut
+    channels: readChannels,
+    // the channel this seat actually stands in, off the same wire entry the dialog reads
+    channel: () => (room.state as { channel?: number } | undefined)?.channel,
     // the optional args stage `down`, `up` and `attack` too — the only way the browser tools press a key
     input: (moveX, jump, down = false, up = false, attack = false) =>
       prediction.setExternalInput(sanitizeInput({ moveX, jump, down, up, attack })),
