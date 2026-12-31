@@ -1,7 +1,8 @@
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { validateHandle, validatePassword } from '@slopstory/shared';
+import { MAIN_WORLD, validateHandle, validatePassword } from '@slopstory/shared';
 import { mountGate, type EnterMode, type Gate } from '../src/gate';
+import { enterAccount, mountCharacterCreation, type CharacterCreation } from '../src/character';
 
 // jsdom only: the gate is imported with no Phaser in sight, exactly like hud.test.ts reads the HUD.
 const ORIGIN = 'http://localhost:2567';
@@ -403,5 +404,150 @@ describe('the entry gate', () => {
     expect(allErrors(m).filter((t) => t !== '')).toEqual([NAME_TAKEN]);
     expect(validateHandle('pip')).toBeNull(); // the shape was fine: the client invented nothing here
     m.gate.unmount();
+  });
+});
+
+// ---- issue #70: the account path asks GET /character once, over the gate's own account doors ----
+// The two account doors (a successful sign-in and `Continue`) are the only places the probe is made;
+// `enterWorld` is the injected stand-in for startGame, which jsdom cannot run (no WebGL).
+
+interface Wired {
+  dom: JSDOM;
+  doc: Document;
+  root: HTMLElement;
+  enters: EnterMode[];
+  worlds: number[];
+  calls: Recorded[];
+  unmount(): void;
+}
+
+function wire(respond: (url: string) => Response | Promise<Response>): Wired {
+  const dom = new JSDOM('<div id="app"></div>', { url: ORIGIN });
+  const doc = dom.window.document;
+  const root = doc.getElementById('app')!;
+  const enters: EnterMode[] = [];
+  const worlds: number[] = [];
+  const calls: Recorded[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    calls.push({ url, init });
+    return respond(url);
+  }) as typeof fetch;
+
+  let gate: Gate;
+  let creation: CharacterCreation | undefined;
+  // main.ts's latch, wired the same way: the first door taken is the only door, and `started()` tells
+  // a probe still in flight that the player has already been somewhere.
+  let entered = false;
+  const enterWorld = (): void => {
+    entered = true;
+    gate.unmount();
+    creation?.unmount();
+    creation = undefined;
+    worlds.push(1); // the one call site a browser would reach for startGame
+  };
+  const createCharacter = (): void => {
+    entered = true;
+    gate.unmount();
+    creation = mountCharacterCreation(root, {
+      mapName: MAIN_WORLD.name,
+      onCreate: () => enterWorld(),
+      onBack: () => {
+        creation?.unmount();
+        creation = undefined;
+        entered = false; // the gate again, with the doors open
+        gate = mountGate(root, enter); // back to the gate, still with nothing started
+      },
+    });
+  };
+  const enter = (mode: EnterMode): void => {
+    if (entered) return;
+    enters.push(mode);
+    if (mode === 'guest') enterWorld();
+    else enterAccount({ enterWorld, createCharacter, started: () => entered });
+  };
+  gate = mountGate(root, enter);
+
+  return {
+    dom,
+    doc,
+    root,
+    enters,
+    worlds,
+    calls,
+    unmount: () => {
+      gate.unmount();
+      creation?.unmount();
+    },
+  };
+}
+
+const needButton = (w: Wired, label: string): HTMLButtonElement =>
+  [...w.root.querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b) === label) ??
+  (() => {
+    throw new Error(`no button reading ${label}`);
+  })();
+const createTitle = (w: Wired): string => text(w.root.querySelector('.dialog__title'));
+
+/** The single probe has landed and put the gate into its final screen. */
+async function atRest(w: Wired): Promise<void> {
+  await until(
+    'the gate to settle on its screen',
+    () => !w.root.querySelector('[role="dialog"]')?.hasAttribute('aria-busy'),
+  );
+}
+
+describe('the character-creation branch of the account path', () => {
+  it('sends a returning account with no character to Create and never starts the game', async () => {
+    const w = wire((url) =>
+      url === '/auth/me' ? response({ handle: 'pip' }, 200) : response({}, 404),
+    );
+    await until('the Continue state', () => createTitle(w).startsWith('Welcome back'));
+
+    needButton(w, 'Continue as pip').click();
+    await until('the Create screen', () => createTitle(w) === 'Name your character');
+
+    expect(w.worlds).toEqual([]); // no world while the Create screen is up
+    expect(w.enters).toEqual(['account']);
+    expect(w.calls.map((c) => c.url)).toEqual(['/auth/me', '/character']); // asked once
+    expect(w.root.querySelectorAll('[role="dialog"]')).toHaveLength(1); // no second dialog
+    expect(text(w.root.querySelector('.dialog__sub'))).toBe(
+      'Every player will read this over your head · one character per account',
+    );
+    expect(
+      [...w.root.querySelectorAll<HTMLButtonElement>('button')].some((b) =>
+        (b.textContent ?? '').startsWith('Continue as'),
+      ),
+    ).toBe(false); // no Continue offered for that account
+    w.unmount();
+  });
+
+  it('lets the same account straight through to the game when the character answers 200', async () => {
+    const w = wire((url) =>
+      url === '/auth/me'
+        ? response({ handle: 'pip' }, 200)
+        : response({ name: 'Pip', look: 'Hollow' }, 200),
+    );
+    await until('the Continue state', () => createTitle(w).startsWith('Welcome back'));
+
+    needButton(w, 'Continue as pip').click();
+    await until('the game to start', () => w.worlds.length === 1);
+
+    expect(w.worlds).toEqual([1]);
+    expect(createTitle(w)).not.toBe('Name your character');
+    expect(w.root.querySelector('[role="dialog"]')).toBeNull();
+    w.unmount();
+  });
+
+  it('asks the guest path for nothing but its one probe', async () => {
+    const w = wire(() => response({}, 401));
+    await atRest(w);
+
+    needButton(w, 'Play as guest').click();
+
+    expect(w.enters).toEqual(['guest']);
+    expect(w.worlds).toEqual([1]);
+    expect(w.calls.map((c) => c.url)).toEqual(['/auth/me']); // the character route is not the guest's
+    w.unmount();
   });
 });
