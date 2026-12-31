@@ -6,6 +6,10 @@ export const NAME_TAKEN = 'That name is taken';
 export const LOOKS = ['Hollow', 'Vesper', 'Ember', 'Ash'] as const;
 export type Look = (typeof LOOKS)[number];
 
+/** Who the server says a seat is, written once at join; a client only ever prints it. */
+export const KIND_CHARACTER = 'character';
+export const KIND_GUEST = 'guest';
+
 // ASCII only on purpose: the name column is COLLATE NOCASE and NOCASE folds ASCII only, so a
 // non-ASCII letter could produce two rows that look like one name.
 const CHARACTER_NAME_SHAPE = /^[A-Za-z0-9'-]{2,12}$/;

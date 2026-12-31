@@ -16,6 +16,9 @@ import {
   expToNext,
   HP_BASE,
   HP_PER_LEVEL,
+  KIND_CHARACTER,
+  KIND_GUEST,
+  LOOKS,
   MAIN_WORLD,
   MONSTER_KINDS,
   MONSTER_RESPAWN_MS,
@@ -28,7 +31,6 @@ import {
   RUN_SPEED,
   TICK_MS,
   VIEWPORT_W,
-  expToNext,
 } from '@slopstory/shared';
 import { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
@@ -463,9 +465,15 @@ async function openSignedIn(
   const tab = track(label, await openPage(browser, label, url, DESIGNED_PROBE_401));
   await tab.page.setCookie({ name: 'slop_session', value: token, url });
   await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await continueAs(tab.page, handle);
+  return tab;
+}
+
+/** The gate's primary CTA for an account the tab already holds: the visitor enters by pressing it. */
+async function continueAs(page: Page, handle: string): Promise<void> {
   await poll(
     () =>
-      tab.page.evaluate((h: string) => {
+      page.evaluate((h: string) => {
         const cta = document.querySelector<HTMLButtonElement>('.dialog__foot .button--primary');
         if (!cta || cta.textContent !== `Continue as ${h}`) return false;
         cta.click();
@@ -474,7 +482,6 @@ async function openSignedIn(
     (entered) => entered,
     'the gate to offer Continue as the handle',
   );
-  return tab;
 }
 
 /** The account behind the signed-in tab: registered on the first run, logged in on every run after. */
@@ -494,6 +501,21 @@ async function sessionToken(base: string, handle: string): Promise<string> {
   return token;
 }
 
+/** The account authors its character through the public route — the same POST the gate's create form makes. */
+async function postCharacter(
+  base: string,
+  token: string,
+  name: string,
+  look: string,
+): Promise<void> {
+  const res = await fetch(`${base}/character`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: `slop_session=${token}` },
+    body: JSON.stringify({ name, look }),
+  });
+  expect(res.status).toBe(201);
+}
+
 const pillText = (page: Page): Promise<string> =>
   poll(
     () => page.evaluate(() => document.querySelector('.pill')?.textContent ?? ''),
@@ -504,9 +526,18 @@ const rows = (page: Page): Promise<string[]> =>
   page.evaluate(() =>
     [...document.querySelectorAll('.roster .roster__row')].map((r) => r.textContent ?? ''),
   );
+/** The guest's word as the design writes it, spelled out here so emptying the client's constant goes red. */
+const GUEST_LABEL = ' · Guest';
 const tagsIn = (page: Page): Promise<string[]> => page.evaluate(() => window.__slop!.tags());
+/** Each roster row with the colour behind its swatch, as the sheet's own token text. */
+const rowsWithSwatches = (page: Page): Promise<string[]> =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('.roster .roster__row')].map(
+      (r) => `${r.textContent}|${r.querySelector('.roster__swatch')?.getAttribute('style') ?? ''}`,
+    ),
+  );
 
-/** The name this tab's own roster row is drawn under — the seat the server dealt it. */
+/** The name this tab's own roster row is drawn under — the seat the server named it by, kind word off. */
 async function ownName(tab: SmokePage): Promise<string> {
   const [list] = await poll(
     () => Promise.all([rows(tab.page), tab.page.evaluate(() => window.__slop!.peers())]),
@@ -515,13 +546,19 @@ async function ownName(tab: SmokePage): Promise<string> {
   );
   const mine = list.filter((row) => row.endsWith(' · You'));
   expect(mine).toHaveLength(1); // exactly one row claims this tab
-  return mine[0]!.replace(' · You', '');
+  return mine[0]!.replace(' · You', '').replace(GUEST_LABEL, '');
 }
 
 it('a signed-in tab and a guest tab read their own seats and each other', async () => {
   const base = BASE_URL(dev.port);
-  const handle = 'twotabber';
+  // the account keeps its character and a name is taken once for the whole DB, so this case writes a fresh
+  // account each run: handle and character name carry a run nonce
+  const nonce = Math.random().toString(36).slice(2, 6);
+  const handle = `twotabber${nonce}`;
+  const chosen = `Zephyr${nonce}`;
   const token = await sessionToken(base, handle);
+  // the account holds a character row — the name and the look it chose, put there through the public route
+  await postCharacter(base, token, chosen, 'Vesper');
 
   const guest = await open('identity-guest', base);
   const signed = await openSignedIn('identity-signed', base, handle, token);
@@ -548,33 +585,86 @@ it('a signed-in tab and a guest tab read their own seats and each other', async 
   expect(await pillText(signed.page)).toBe(`${handle} · Connected`);
   expect(await pillText(guest.page)).toBe('Connected');
 
-  // what each tab draws: its own seat under its dealt name, and the other tab under its own
+  // what each tab draws: its own seat under the name the server gave it, and the other tab under its own
   const guestName = await ownName(guest);
   const signedName = await ownName(signed);
-  expect(PLAYER_NAMES).toContain(guestName);
-  expect(PLAYER_NAMES).toContain(signedName);
+  expect(PLAYER_NAMES).toContain(guestName); // the seat with no character row is still dealt a name
+  expect(signedName).toBe(chosen); // the seat with one is called by the name that row holds
+  const guestLabel = `${guestName}${GUEST_LABEL}`; // and a guest is marked in words
 
   await poll(
     () => rows(signed.page),
-    (list) => list.includes(guestName),
-    'the signed-in tab to draw the guest by name',
+    (list) => list.includes(guestLabel),
+    'the signed-in tab to mark the guest in words',
   );
   await poll(
     () => rows(guest.page),
-    (list) => list.includes(signedName),
-    'the guest tab to draw the signed-in player by name',
+    (list) => list.includes(chosen) && list.includes(`${guestLabel} · You`),
+    'the guest tab to call the character by its chosen name and itself a guest',
   );
   // the over-body labels are the canvas tags now (#47 removed the DOM plate), so "what each tab draws"
   // is read off the scene's display list through the devtools tag read
   await poll(
     () => tagsIn(signed.page),
-    (list) => list.includes(guestName) && list.includes(signedName),
+    (list) => list.includes(guestLabel) && list.includes(chosen),
     'the signed-in tab to tag both seats',
   );
   await poll(
     () => tagsIn(guest.page),
-    (list) => list.includes(signedName) && list.includes(guestName),
+    (list) => list.includes(chosen) && list.includes(guestLabel),
     'the guest tab to tag both seats',
+  );
+
+  // the name and the kind are the server's, read off the wire rather than worked out in the tab: the
+  // devtools self() is the state's own answer for the seat
+  expect(await guest.page.evaluate(() => window.__slop!.self())).toMatchObject({
+    name: guestName,
+    kind: KIND_GUEST,
+    look: LOOKS[0],
+  });
+  expect(await signed.page.evaluate(() => window.__slop!.self())).toMatchObject({
+    name: chosen,
+    kind: KIND_CHARACTER,
+    look: 'Vesper',
+  });
+
+  // the live region speaks on a change, not on every frame: a second of idle frames rewrites no row
+  const MARK = 'idle';
+  await guest.page.evaluate(
+    (args: string[]) => {
+      const [rowText, mark] = args;
+      for (const row of document.querySelectorAll<HTMLElement>('.roster .roster__row')) {
+        if (row.textContent === rowText) row.dataset.mark = mark;
+      }
+    },
+    [`${guestLabel} · You`, MARK],
+  );
+  await wait(1_200); // the scene's update loop runs every one of those frames
+  expect(
+    await guest.page.evaluate(
+      (mark: string) =>
+        document.querySelector(`.roster .roster__row[data-mark="${mark}"]`) !== null,
+      MARK,
+    ),
+    'an idle frame rewrote the roster',
+  ).toBe(true);
+
+  // a second account, whose character holds a different look, takes the same tab: the row the world draws
+  // for a character wears that character's own colour, and two of them sit side by side in one roster
+  const otherHandle = `twotabb${nonce}`;
+  const otherName = `Quill${nonce}`;
+  const otherToken = await sessionToken(base, otherHandle);
+  await postCharacter(base, otherToken, otherName, 'Ash');
+  await signed.page.setCookie({ name: 'slop_session', value: otherToken, url: base });
+  await signed.page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await continueAs(signed.page, otherHandle);
+  await slopReady(signed.page);
+  await poll(
+    () => rowsWithSwatches(guest.page),
+    (list) =>
+      list.some((row) => row.startsWith(`${otherName}|`) && row.includes('--hero-look-4-tunic')) &&
+      list.some((row) => row === `${guestLabel} · You|background: var(--avatar-local);`),
+    'the character to wear its look tunic while the guest wears the identity colour',
   );
 }, 120_000);
 // ---------------------------------------------------------------------------
@@ -1621,13 +1711,15 @@ it("a closed tab leaves no orphan name tag on the surviving tab's display list",
   const bid = await b.page.evaluate(() => window.__slop!.state().id);
 
   // the seat each tab owns is the name its own roster row is drawn under, and names are server-dealt and
-  // distinct among live seats — so the two tag texts to watch are known before either tab goes away
+  // distinct among live seats — so the two tag texts to watch are known before either tab goes away.
+  // Both tabs are guests today, so each body's tag is its name and the guest's word.
   const ownA = await ownName(a);
   const ownB = await ownName(b);
   expect(ownA).not.toBe(ownB);
+  const [tagA, tagB] = [`${ownA}${GUEST_LABEL}`, `${ownB}${GUEST_LABEL}`];
   await poll(
     () => Promise.all([tagsIn(a.page), tagsIn(b.page)]),
-    ([ta, tb]) => ta.includes(ownA) && ta.includes(ownB) && tb.includes(ownA) && tb.includes(ownB),
+    ([ta, tb]) => ta.includes(tagA) && ta.includes(tagB) && tb.includes(tagA) && tb.includes(tagB),
     `both tabs to draw ${ownA} and ${ownB}`,
   );
   await poll(
@@ -1640,14 +1732,14 @@ it("a closed tab leaves no orphan name tag on the surviving tab's display list",
 
   const seen = await poll(
     async () => ({ tags: await tagsIn(b.page), peers: await peersIn(b.page) }),
-    (v) => !v.tags.includes(ownA) && v.tags.includes(ownB) && !v.peers.includes(aid),
+    (v) => !v.tags.includes(tagA) && v.tags.includes(tagB) && !v.peers.includes(aid),
     `B to drop ${ownA}'s tag and peer ${aid} while keeping its own`,
     REAP_WAIT_MS,
   );
   expect(seen.tags, `no orphan text object for ${ownA} is left on B's display list`).not.toContain(
-    ownA,
+    tagA,
   );
-  expect(seen.tags, "B's own tag is still on its display list").toContain(ownB);
+  expect(seen.tags, "B's own tag is still on its display list").toContain(tagB);
   expect(seen.peers, 'the departed seat is off the wire').not.toContain(aid);
   expect(seen.peers, 'this seat is still on the wire').toContain(bid);
   console.log(`[reap] ${ownA} closed; B's display list reads ${JSON.stringify(seen.tags)}`);
@@ -1716,7 +1808,7 @@ it('the world is drawn out of the committed atlas and only the ten poses are sti
     (list) => list.length === 1,
     'the roster to carry this seat',
   );
-  expect(PLAYER_NAMES).toContain(seat?.replace(' · You', ''));
+  expect(PLAYER_NAMES).toContain(seat?.replace(' · You', '').replace(GUEST_LABEL, ''));
   expect(await pillText(tab.page)).toContain('Connected');
 }, 90_000);
 

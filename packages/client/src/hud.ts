@@ -1,5 +1,14 @@
 import { type Room } from '@colyseus/sdk';
-import { ANNOUNCE_LIFETIME_MS, MAX_PLAYERS, VIEWPORT_H, expToNext } from '@slopstory/shared';
+import {
+  ANNOUNCE_LIFETIME_MS,
+  KIND_CHARACTER,
+  LOOKS,
+  MAX_PLAYERS,
+  VIEWPORT_H,
+  expToNext,
+  type Look,
+} from '@slopstory/shared';
+import { GUEST_WORD, KIND_CLASS } from './nametag';
 
 // Structure, classes and copy come from design/hud/hud.html, and the bottom-right strip from
 // design/combat/combat.html; every value is a token from design/system/tokens.css.
@@ -10,6 +19,10 @@ export interface RosterPlayer {
   id: string;
   name: string;
   local: boolean;
+  /** What the server says this seat is; anything but the character kind is a guest. */
+  kind?: string;
+  /** The character's authored look, one of `LOOKS`; a guest's swatch never wears it. */
+  look?: string;
 }
 
 /** The player's own progression numbers — only ever written from a server state change. */
@@ -18,6 +31,8 @@ export interface SelfStats {
   exp: number;
   hp: number;
   maxHp: number;
+  kind?: string;
+  look?: string;
 }
 
 /** One mob's bar over its body: the seat `tagSeat` gave it, and the hp the wire is reporting for it. */
@@ -234,10 +249,18 @@ interface WireRoom {
   state?: {
     players?: {
       has(id: string): boolean;
-      get(id: string): { name: string; handle: string } | undefined;
+      get(id: string): { name: string; handle: string; kind: string; look: string } | undefined;
       forEach(
         cb: (
-          player: { name: string; level: number; exp: number; hp: number; maxHp: number },
+          player: {
+            name: string;
+            level: number;
+            exp: number;
+            hp: number;
+            maxHp: number;
+            kind: string;
+            look: string;
+          },
           id: string,
         ) => void,
       ): void;
@@ -313,13 +336,31 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   }
   hint.hidden = hintHidden;
 
+  /** The swatch is the person's own colour: a character wears its look tunic, a guest wears you / a stranger. */
+  function swatch(player: { kind?: string; look?: string; local: boolean }): HTMLElement {
+    const el = doc.createElement('span');
+    el.className = 'roster__swatch';
+    el.style.background =
+      player.kind === KIND_CHARACTER
+        ? `var(--hero-look-${Math.max(1, LOOKS.indexOf((player.look ?? LOOKS[0]) as Look) + 1)}-tunic)`
+        : `var(--avatar-${player.local ? 'local' : 'remote'})`;
+    return el;
+  }
+
+  /** The guest's word on the row — the word is the difference, so a hue-only mutant has nothing left to say. */
+  function kindWord(): HTMLElement {
+    const span = doc.createElement('span');
+    span.className = KIND_CLASS;
+    span.textContent = GUEST_WORD;
+    return span;
+  }
+
   function row(player: RosterPlayer): HTMLElement {
     const el = doc.createElement('span');
     el.className = player.local ? 'roster__row roster__row--you' : 'roster__row';
-    const swatch = doc.createElement('span');
-    swatch.className = 'roster__swatch';
-    swatch.style.background = `var(--avatar-${player.local ? 'local' : 'remote'})`;
-    el.append(swatch, doc.createTextNode(player.local ? `${player.name} · You` : player.name));
+    el.append(swatch(player), doc.createTextNode(player.name));
+    if (player.kind !== KIND_CHARACTER) el.append(kindWord());
+    if (player.local) el.append(doc.createTextNode(' · You'));
     return el;
   }
 
@@ -343,7 +384,8 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   }
 
   function setRoster(players: RosterPlayer[]): void {
-    const key = players.map((p) => `${p.id}:${p.name}:${p.local}`).join('|');
+    // kind and look are in the key: a look change is a real change to what the row says, an idle frame is not
+    const key = players.map((p) => `${p.id}:${p.name}:${p.local}:${p.kind}:${p.look}`).join('|');
     if (key === rosterKey) return; // the live region speaks once per real change, never per frame
     rosterKey = key;
     rosterCount = players.length;
@@ -357,10 +399,8 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
 
     const me = players.find((p) => p.local);
     if (me) {
-      const swatch = doc.createElement('span');
-      swatch.className = 'roster__swatch';
-      swatch.style.background = 'var(--avatar-local)';
-      meRow.replaceChildren(swatch, doc.createTextNode(me.name));
+      meRow.replaceChildren(swatch(me), doc.createTextNode(me.name));
+      if (me.kind !== KIND_CHARACTER) meRow.append(kindWord());
     }
   }
 
@@ -382,7 +422,9 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   }
 
   function updateSelf(self: SelfStats): void {
-    const key = `${self.level}|${self.exp}|${self.hp}|${self.maxHp}`;
+    // kind and look are in this key as they are in the roster's: the snapshot that settles them is the
+    // snapshot that renders, and an idle frame is neither
+    const key = `${self.level}|${self.exp}|${self.hp}|${self.maxHp}|${self.kind}|${self.look}`;
     if (key === selfKey) return; // the only writer of these four numbers is the snapshot that changed them
     selfKey = key;
 
@@ -630,9 +672,23 @@ export function wireRoom(hud: Hud, room: WireRoom | Room): () => void {
     const roster: RosterPlayer[] = [];
     let self: SelfStats | undefined;
     players.forEach((player, id) => {
-      roster.push({ id, name: player.name, local: id === target.sessionId });
-      if (id !== target.sessionId) return;
-      self = { level: player.level, exp: player.exp, hp: player.hp, maxHp: player.maxHp };
+      const local = id === target.sessionId;
+      roster.push({
+        id,
+        name: player.name,
+        local,
+        kind: player.kind,
+        look: player.look,
+      });
+      if (!local) return;
+      self = {
+        level: player.level,
+        exp: player.exp,
+        hp: player.hp,
+        maxHp: player.maxHp,
+        kind: player.kind,
+        look: player.look,
+      };
     });
     hud.setRoster(roster);
     // self's handle arrives with the first patch, so the pill is re-read on every state change

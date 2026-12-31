@@ -24,6 +24,10 @@ export const Player = schema(
     name: t.string(),
     // server-written only, from client.auth; the client can never claim an identity
     handle: t.string(),
+    // server-written once, at join: KIND_CHARACTER for a seat whose account holds a character row, KIND_GUEST for every other seat
+    kind: t.string(),
+    // server-written once, at join: the row's look passed through `isLook` (LOOKS[0] for a seat with no row), so the client prints a look it never validated
+    look: t.string(),
     // server-owned: no client path writes these, the HUD only prints what arrives
     hp: t.number(),
     maxHp: t.number(),

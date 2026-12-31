@@ -28,6 +28,11 @@ export function tagLook(local: boolean): TagLook {
   };
 }
 
+/** A guest is told by a WORD, never a hue (design/account/account.html #state-guest): the tag and the
+ * roster row both append this through `.nametag__kind`, which the sheet colours `--text-muted`. */
+export const GUEST_WORD = ' · Guest';
+export const KIND_CLASS = 'nametag__kind';
+
 /**
  * The tag for one avatar, derived only from the state entry its sprite is drawn from: the text is that
  * entry's `name` (the server deals names, a client never sends one), seated centred `gap` over the body.

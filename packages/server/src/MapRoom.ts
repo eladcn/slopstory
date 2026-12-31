@@ -1,5 +1,8 @@
 import { type AuthContext, type Client, type StepContext, Room } from '@colyseus/core';
 import {
+  KIND_CHARACTER,
+  KIND_GUEST,
+  LOOKS,
   MAIN_WORLD,
   MAX_CHANNELS,
   MAX_PLAYERS,
@@ -10,6 +13,7 @@ import {
   applyExp,
   applyTouch,
   baseMaxHp,
+  isLook,
   kindOfMonsterId,
   pickPlayerName,
   playerAnim,
@@ -25,6 +29,7 @@ import {
   type TouchPlayerSim,
 } from '@slopstory/shared';
 import { MapState, Monster, MoveInputSchema, Player, TickStats } from './state';
+import { statements } from './auth/store';
 import { handleFromCookie } from './auth/routes';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
@@ -120,12 +125,20 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.facing = 1;
     player.onGround = true;
     player.anim = 'idle';
-    // taken is read here, at join: the room's event loop serialises joins, so no two live players share a name
-    player.name = pickPlayerName(
-      new Set([...this.state.players.values()].map((live) => live.name)),
-    );
+    // the one place an identity is written: the account's character row is the server's truth about who
+    // this seat is, and the input frame carries none of it. A seat with no row gets the dealt name.
+    const handle = (client.auth as { handle?: string } | undefined)?.handle ?? '';
+    const account = handle ? statements().accountByHandle.get(handle) : undefined;
+    const row = account ? statements().characterByAccount.get(account.id) : undefined;
+    // taken is read here, at join: the room's event loop serialises joins, so no two live guests share a
+    // name; a character's chosen name is never dealt away (the column is UNIQUE, so two accounts cannot hold one)
+    player.name =
+      row?.name ??
+      pickPlayerName(new Set([...this.state.players.values()].map((live) => live.name)));
+    player.kind = row ? KIND_CHARACTER : KIND_GUEST;
+    player.look = row && isLook(row.look) ? row.look : LOOKS[0]!;
     // the one write of an identity the server read off the session; the input frame carries no name
-    player.handle = (client.auth as { handle?: string } | undefined)?.handle ?? '';
+    player.handle = handle;
     player.maxHp = baseMaxHp();
     player.hp = player.maxHp;
     player.level = 1;

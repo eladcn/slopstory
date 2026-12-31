@@ -1,4 +1,4 @@
-import { PLAYER_NAMES } from '@slopstory/shared';
+import { KIND_CHARACTER, KIND_GUEST, LOOKS, PLAYER_NAMES } from '@slopstory/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Room } from '@colyseus/sdk';
 import { BASE_URL, startTestServer, type TestServer } from './helpers/server';
@@ -38,9 +38,23 @@ async function register(handle: string): Promise<string> {
   return token;
 }
 
+/** The account with a character: the chosen name and look go in through the public route, nothing is written by hand. */
+async function createCharacter(handle: string, name: string, look: string): Promise<string> {
+  const token = await register(handle);
+  const res = await fetch(`${base}/character`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: held(token) },
+    body: JSON.stringify({ name, look }),
+  });
+  expect(res.status).toBe(201);
+  return token;
+}
+
 interface Self {
   name: string;
   handle: string;
+  kind: string;
+  look: string;
   x: number;
 }
 
@@ -59,7 +73,7 @@ async function joinWith(cookie?: string): Promise<Room> {
   return room;
 }
 
-/** The declared frame plus the two properties a lying socket tries to smuggle on it. */
+/** The declared frame plus the properties a lying socket tries to smuggle on it. */
 interface Frame {
   moveX: number;
   jump: boolean;
@@ -67,6 +81,8 @@ interface Frame {
   down: boolean;
   handle?: string;
   name?: string;
+  kind?: string;
+  look?: string;
 }
 
 /** Proves the input frame path is live for this socket: the server moved the seat it holds. */
@@ -98,15 +114,46 @@ describe('identity on the wire', () => {
     const token = await register('pilgrim');
 
     const signedIn = await joinWith(held(token));
-    expect(self(signedIn)).toMatchObject({ handle: 'pilgrim' });
+    // an account with no character row is dealt a name and called a guest, handle and all
+    expect(self(signedIn)).toMatchObject({
+      handle: 'pilgrim',
+      kind: KIND_GUEST,
+      look: LOOKS[0],
+    });
     expect(PLAYER_NAMES).toContain(self(signedIn)!.name); // the dealt name is still dealt
 
     // the cookie cleared is a second socket on the same path, not a hand-edited state
     const guest = await joinWith();
     expect(self(guest)!.handle).toBe('');
+    expect(self(guest)).toMatchObject({ kind: KIND_GUEST, look: LOOKS[0] });
     expect(PLAYER_NAMES).toContain(self(guest)!.name);
 
     await Promise.allSettled([signedIn.leave(true), guest.leave(true)]);
+  }, 30_000);
+
+  it('a seat whose account holds a character row joins as that character, and the tick leaves it alone', async () => {
+    const token = await createCharacter('wielder', 'Zephyr', 'Vesper');
+
+    const seat = await joinWith(held(token));
+    expect(self(seat)).toMatchObject({
+      handle: 'wielder',
+      name: 'Zephyr',
+      kind: KIND_CHARACTER,
+      look: 'Vesper',
+    });
+
+    // another seat's read is the one that counts: the chosen name crosses the wire as it was chosen
+    const watcher = await joinWith();
+    await until('the watcher to see the character', () => !!seen(watcher, seat));
+    const chosen = () => seen(watcher, seat)!;
+    expect(chosen()).toMatchObject({ name: 'Zephyr', kind: KIND_CHARACTER, look: 'Vesper' });
+
+    // frames of input run the tick loop over this seat: it wrote the identity once, at join, and no
+    // later step re-writes it — a second assignment would show up here as a seat that stopped being one
+    await moves(seat);
+    expect(chosen()).toMatchObject({ name: 'Zephyr', kind: KIND_CHARACTER, look: 'Vesper' });
+
+    await Promise.allSettled([seat.leave(true), watcher.leave(true)]);
   }, 30_000);
 
   it('a malformed, unknown or spent cookie joins and plays as a guest — onAuth never refuses', async () => {
@@ -132,7 +179,7 @@ describe('identity on the wire', () => {
     }
   }, 60_000);
 
-  it('a socket that stamps handle/name onto its input frame claims nothing', async () => {
+  it('a socket that stamps handle/name/kind/look onto its input frame claims nothing', async () => {
     const declared = Object.getOwnPropertyNames(
       Object.getPrototypeOf(new MoveInputSchema()),
     ).filter((field) => field !== 'constructor');
@@ -156,8 +203,11 @@ describe('identity on the wire', () => {
         down: false,
         handle: 'someone-else',
         name: 'someone-else',
+        kind: KIND_CHARACTER,
+        look: 'Ember',
       });
       expect(frame.handle).toBe('someone-else'); // the extra property really rides this frame
+      expect(frame.kind).toBe(KIND_CHARACTER); // and so do the two the client cannot write
       input.send();
       await wait(40);
     }
@@ -168,6 +218,12 @@ describe('identity on the wire', () => {
     );
     expect(seen(watcher, victim)!.handle).toBe(''); // nothing claimed, on the only client that sees it
     expect(seenName()).toBe(dealt);
+    // a socket cannot promote itself: the seat that has no character row stays the guest it was seated as
+    expect(seen(watcher, victim)).toMatchObject({
+      kind: KIND_GUEST,
+      look: LOOKS[0],
+      name: dealt,
+    });
     expect(self(victim)!.handle).toBe('');
 
     await Promise.allSettled([victim.leave(true), watcher.leave(true)]);

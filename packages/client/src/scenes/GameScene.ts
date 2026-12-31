@@ -2,6 +2,7 @@ import { type Room, Client } from '@colyseus/sdk';
 import {
   ENGAGED_MOB_MS,
   GROUND_CAP_H,
+  KIND_CHARACTER,
   MAIN_WORLD,
   MONSTER_KINDS,
   PLAYER_H,
@@ -11,7 +12,7 @@ import {
 } from '@slopstory/shared';
 import Phaser from 'phaser';
 import { createHud, type Hud, type MobBar, wireRoom } from '../hud';
-import { tagLook, tagSeat, type TagLook } from '../nametag';
+import { GUEST_WORD, tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
 import { installDevtools, type DevtoolTexture } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
@@ -23,6 +24,8 @@ interface NetPlayer {
   facing: number;
   anim: string;
   name: string;
+  kind: string;
+  look: string;
   level: number;
   exp: number;
   hp: number;
@@ -41,6 +44,8 @@ interface NetMonster {
 interface Avatar {
   sprite: Phaser.GameObjects.Sprite;
   tag: Phaser.GameObjects.Text;
+  /** A guest's ` · Guest` half of the tag, seated after the name; a character's tag is the one Text. */
+  kind?: Phaser.GameObjects.Text;
 }
 
 export class GameScene extends Phaser.Scene {
@@ -56,6 +61,8 @@ export class GameScene extends Phaser.Scene {
   private unwire?: () => void;
   private frozen = false;
   private tagLooks!: { local: TagLook; remote: TagLook };
+  /** The sheet's muted colour, which is the only colour the guest's word ever wears. */
+  private kindColor!: string;
   private mobLift!: number;
   /** Last hp seen on the wire per mob: a decrease from here is the only confirmed hit the client gets. */
   private lastMobHp = new Map<string, number>();
@@ -71,6 +78,7 @@ export class GameScene extends Phaser.Scene {
   async create(): Promise<void> {
     // read once the document is up, like BootScene reads its colours
     this.tagLooks = { local: tagLook(true), remote: tagLook(false) };
+    this.kindColor = token('--text-muted');
     this.mobLift = Number.parseInt(token('--space-1'), 10); // the bar sits one token above the drawn art
     // ladders under platforms, so a platform cap hides the rung that meets it
     for (const l of MAIN_WORLD.ladders)
@@ -108,6 +116,7 @@ export class GameScene extends Phaser.Scene {
     for (const avatar of this.sprites.values()) {
       avatar.sprite.destroy();
       avatar.tag.destroy();
+      avatar.kind?.destroy();
     }
     this.sprites.clear();
     for (const sprite of this.mobSprites.values()) sprite.destroy();
@@ -173,14 +182,37 @@ export class GameScene extends Phaser.Scene {
             bottom: sprite.getBounds().bottom,
           };
         },
-        // the read goes to the display list rather than `sprites`, so a tag the sweep drops is still seen
-        () =>
-          this.children.list
-            .filter((obj): obj is Phaser.GameObjects.Text => obj instanceof Phaser.GameObjects.Text)
-            .map((tag) => String(tag.text)),
+        // the read goes to the display list rather than `sprites`, so a tag the sweep drops is still seen;
+        // a body's two halves — the name and a guest's word — are read back as the one label it prints
+        () => {
+          const labels: string[] = [];
+          for (const obj of this.children.list) {
+            if (!(obj instanceof Phaser.GameObjects.Text)) continue;
+            const text = String(obj.text);
+            if (text === GUEST_WORD && labels.length > 0) labels[labels.length - 1] += text;
+            else labels.push(text);
+          }
+          return labels;
+        },
         readTextures,
       );
     }
+  }
+
+  /** One half of a body's tag: the design's bare ink-haloed text, its colour read off the sheet by the caller. */
+  private tagText(
+    x: number,
+    y: number,
+    text: string,
+    look: TagLook,
+    color: string,
+  ): Phaser.GameObjects.Text {
+    return this.add
+      .text(x, y, text, { fontFamily: look.fontFamily, fontSize: look.fontSize, color })
+      .setOrigin(0, 1)
+      .setDepth(1) // above every body: the crowd never buries a name
+      .setStroke(look.strokeColor, look.strokeThickness)
+      .setShadow(look.shadowOffset, look.shadowOffset, look.shadowColor, 0); // a hard ink offset, never a blur (tokens.css "shape")
   }
 
   private async reconnect(): Promise<void> {
@@ -264,20 +296,17 @@ export class GameScene extends Phaser.Scene {
       const look = local ? this.tagLooks.local : this.tagLooks.remote;
       // the tag reads the same state entry as the body: the server's name, never a local guess or the sessionId
       const seat = tagSeat(player.name, pos.x, pos.y, look.gap);
+      const guest = player.kind !== KIND_CHARACTER;
       let avatar = this.sprites.get(key);
       if (!avatar) {
         const sprite = this.add.sprite(seat.x, centerY, texture);
-        const tag = this.add
-          .text(seat.x, seat.y, seat.text, {
-            fontFamily: look.fontFamily,
-            fontSize: look.fontSize,
-            color: look.color,
-          })
-          .setOrigin(0.5, 1)
-          .setDepth(1) // above every body: the crowd never buries a name
-          .setStroke(look.strokeColor, look.strokeThickness)
-          .setShadow(look.shadowOffset, look.shadowOffset, look.shadowColor, 0); // a hard ink offset, never a blur (tokens.css "shape")
-        avatar = { sprite, tag };
+        const tag = this.tagText(seat.x, seat.y, seat.text, look, look.color);
+        // a guest is marked by the WORD, so the tag's second half is its own Text: one Phaser Text carries
+        // one colour, and the name is never the thing that changes hue
+        const kind = guest
+          ? this.tagText(seat.x, seat.y, GUEST_WORD, look, this.kindColor)
+          : undefined;
+        avatar = { sprite, tag, kind };
         this.sprites.set(key, avatar);
         if (local) this.cameras.main.startFollow(sprite, true);
       }
@@ -285,8 +314,11 @@ export class GameScene extends Phaser.Scene {
       avatar.sprite.setTexture(texture);
       avatar.sprite.setRotation(deadPose ? Math.PI / 2 : 0);
       avatar.sprite.setFlipX(facing < 0);
-      avatar.tag.setPosition(seat.x, seat.y);
+      // name and word are one label, centred on the body the way `.nametag` centres the pair
       avatar.tag.setText(seat.text);
+      const labelLeft = seat.x - (avatar.tag.width + (avatar.kind?.width ?? 0)) / 2;
+      avatar.tag.setPosition(labelLeft, seat.y);
+      avatar.kind?.setPosition(labelLeft + avatar.tag.width, seat.y);
       // the strip wears the same state entry the body is drawn from, so a number never runs ahead of it
       if (local) {
         this.hud.updateSelf(player);
@@ -298,6 +330,7 @@ export class GameScene extends Phaser.Scene {
       if (live.has(key)) continue;
       avatar.sprite.destroy();
       avatar.tag.destroy();
+      avatar.kind?.destroy();
       this.sprites.delete(key);
     }
 

@@ -26,6 +26,9 @@ interface PeerNumbers {
 }
 
 interface SelfNumbers extends PeerNumbers {
+  name: string;
+  kind: string;
+  look: string;
   dead: boolean;
 }
 
@@ -89,9 +92,12 @@ export function installDevtools(
     self: () => {
       // the wire carries anim, not dead: the anim is the one death signal the schema allows
       const entry = room.state?.players?.get(room.sessionId) as
-        (PeerNumbers & { anim: string }) | undefined;
+        (PeerNumbers & { anim: string; name: string; kind: string; look: string }) | undefined;
       return entry
         ? {
+            name: entry.name,
+            kind: entry.kind,
+            look: entry.look,
             level: entry.level,
             exp: entry.exp,
             hp: entry.hp,
