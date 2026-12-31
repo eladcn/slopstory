@@ -13,7 +13,7 @@ import {
 import Phaser from 'phaser';
 import { audioEngine, loopPoints, type AudioEngine } from '../audio';
 import { mountChannelList, type ChannelList } from '../channels';
-import { createHud, type Hud, type MobBar, syncSound, wireRoom } from '../hud';
+import { createHud, type Hud, type MobBar, syncSound, wireRoom, wireSound } from '../hud';
 import { tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
 import { installDevtools, type DevtoolTexture } from '../devtools';
@@ -109,16 +109,12 @@ export class GameScene extends Phaser.Scene {
 
     // armed unconditionally — while blocked, before the first snapshot, muted too: the player who never finds
     // the Enable sound button must not be punished for it
-    const wake = (): void => {
-      const eng = this.audio;
-      if (!eng) return;
-      eng.resume();
-      this.startTheme();
-      syncSound(this.hud, eng);
-    };
-    this.wake = wake;
-    document.addEventListener('keydown', wake, { once: true });
-    document.addEventListener('pointerdown', wake, { once: true });
+    const theme = MAIN_WORLD.theme;
+    if (theme) {
+      this.wake = wireSound(this.hud, () => this.audio, theme);
+      document.addEventListener('keydown', this.wake, { once: true });
+      document.addEventListener('pointerdown', this.wake, { once: true });
+    }
 
     this.hud.setOnMute(() => {
       const eng = this.audio;

@@ -12,10 +12,13 @@ import {
   VIEWPORT_H,
   baseMaxHp,
   expToNext,
+  type WorldTheme,
 } from '@slopstory/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
-import { createHud, type Hud, syncSound, wireRoom } from '../src/hud';
+import { createHud, type Hud, syncSound, wireRoom, wireSound } from '../src/hud';
+import { createAudio, loopPoints } from '../src/audio';
+import { FakeManager } from './sound-fakes';
 import { createPrediction, type Prediction } from '../src/prediction';
 import type { Room } from '@colyseus/sdk';
 
@@ -1000,6 +1003,38 @@ describe('game HUD', () => {
       const { root, hud } = mount();
       syncSound(hud, { muted: () => false, blocked: () => false });
       expect([...column(root).children]).toHaveLength(0);
+      hud.destroy();
+    });
+
+    // The button's own arm, not the pointerdown that happens to precede its click: a real engine over a
+    // suspended context, installed by the production `wireSound`, with no key or pointer event dispatched.
+    it('wakes a suspended engine from the button alone, and asks for the bed exactly once', () => {
+      const { root, hud } = mount();
+      const mgr = new FakeManager();
+      mgr.state = 'suspended';
+      const eng = createAudio(mgr, { volume: 0.6, isMuted: () => false, persist: () => {} });
+      const THEME: WorldTheme = {
+        file: 'fernhollow-glade.ogg',
+        key: 'fernhollow-glade',
+        durationSec: 107.663,
+        loopFadeMs: 400,
+      };
+      wireSound(hud, () => eng, THEME);
+      syncSound(hud, eng); // the blocked state reaches the column the way the scene puts it there
+
+      const button = column(root).querySelector('button')!;
+      expect(text(button)).toBe('Enable sound');
+
+      button.click();
+      expect(mgr.resumes).toBe(1);
+      expect(mgr.plays).toEqual([{ key: 'fernhollow-glade', loop: true }]);
+      expect(eng.loop()).toEqual(loopPoints(THEME.durationSec, THEME.loopFadeMs));
+      expect([...column(root).children]).toHaveLength(0); // the context is up, so the button has nothing left to say
+
+      // per-key idempotence: the second gesture wakes again but never stacks a second bed
+      button.click();
+      expect(mgr.plays).toHaveLength(1);
+      expect(mgr.resumes).toBe(2);
       hud.destroy();
     });
 

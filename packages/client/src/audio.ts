@@ -31,6 +31,31 @@ export function loopPoints(durationSec: number, fadeMs: number): LoopPoints {
   return { startSec: Math.max(0, durationSec - fadeSec), fadeSec };
 }
 
+/** Where a mute outlives the tab; the same try/catch shape as the HUD's own hint key. */
+export const SOUND_MUTE_KEY = 'slopstory.sound.muted';
+
+/** Whatever the browser offers as storage; a locked-down one throws on both ends, and that is the case these two guard. */
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function storedMute(read: () => StorageLike | null | undefined): boolean {
+  try {
+    return read()?.getItem(SOUND_MUTE_KEY) === 'true';
+  } catch {
+    return false; // a locked-down browser still boots, and boots unmuted
+  }
+}
+
+export function storeMute(read: () => StorageLike | null | undefined, muted: boolean): void {
+  try {
+    read()?.setItem(SOUND_MUTE_KEY, String(muted));
+  } catch {
+    // the choice is lost with the storage, never with the game
+  }
+}
+
 export interface AudioEngine {
   playTheme(key: string, loop: LoopPoints): void;
   playSfx(key: string): void;

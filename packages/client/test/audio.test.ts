@@ -1,45 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { createAudio, loopPoints, type LoopPoints, type SoundManagerLike } from '../src/audio';
-
-// The fake is the whole sound surface this module is allowed to know about; Phaser never enters the file.
-class FakeManager implements SoundManagerLike {
-  plays: { key: string; loop?: boolean }[] = [];
-  mutes: boolean[] = [];
-  resumes = 0;
-  volumeWrites = 0;
-  state: 'suspended' | 'running' = 'running';
-  /** Keys the manager was never given bytes for — Phaser throws for these, and so does this. */
-  missing: string[] = [];
-
-  private level = 1;
-
-  get volume(): number {
-    return this.level;
-  }
-
-  set volume(value: number) {
-    this.volumeWrites++;
-    this.level = value;
-  }
-
-  play(key: string, config: { loop?: boolean }): void {
-    if (this.missing.includes(key)) throw new Error(`Audio key "${key}" not found in cache`);
-    this.plays.push({ key, loop: config.loop });
-  }
-
-  setMute(muted: boolean): void {
-    this.mutes.push(muted);
-  }
-
-  contextState(): 'suspended' | 'running' {
-    return this.state;
-  }
-
-  resume(): void {
-    this.resumes++;
-  }
-}
+import {
+  createAudio,
+  loopPoints,
+  SOUND_MUTE_KEY,
+  storedMute,
+  storeMute,
+  type LoopPoints,
+} from '../src/audio';
+import { FakeManager, FakeStorage } from './sound-fakes';
 
 const LOOP: LoopPoints = { startSec: 100, fadeSec: 0.4 };
 
@@ -49,20 +18,33 @@ function startTheme(eng: ReturnType<typeof createAudio>): void {
   eng.playTheme('theme', LOOP);
 }
 
-function build(opts: { volume?: number; storedMuted?: boolean; missing?: string[] } = {}): {
+function build(
+  opts: {
+    volume?: number;
+    storedMuted?: boolean;
+    missing?: string[];
+    storage?: FakeStorage;
+  } = {},
+): {
   mgr: FakeManager;
   eng: ReturnType<typeof createAudio>;
   persisted: boolean[];
+  storage: FakeStorage;
 } {
   const mgr = new FakeManager();
   mgr.missing = opts.missing ?? [];
   const persisted: boolean[] = [];
+  const storage = opts.storage ?? new FakeStorage();
+  if (opts.storedMuted) storage.values.set(SOUND_MUTE_KEY, 'true');
   const eng = createAudio(mgr, {
     volume: opts.volume ?? 0.6,
-    isMuted: () => opts.storedMuted ?? false,
-    persist: (muted) => persisted.push(muted),
+    isMuted: () => storedMute(() => storage),
+    persist: (muted) => {
+      storeMute(() => storage, muted);
+      persisted.push(muted);
+    },
   });
-  return { mgr, eng, persisted };
+  return { mgr, eng, persisted, storage };
 }
 
 describe('loopPoints', () => {
@@ -165,6 +147,28 @@ describe('createAudio', () => {
     expect(eng.muted()).toBe(true);
     expect(mgr.plays).toEqual([]);
     expect(eng.playCount()).toBe(0);
+  });
+
+  it('boots unmuted and still mutes in memory when the storage throws on both ends', () => {
+    const storage = new FakeStorage();
+    storage.throws = true;
+    const { mgr, eng } = build({ storage });
+
+    // the locked-down browser is not allowed to be a fault: it boots, and boots unmuted
+    expect(eng.muted()).toBe(false);
+    expect(mgr.plays).toEqual([]);
+    expect(eng.playCount()).toBe(0);
+    expect(storage.reads).toBe(1);
+
+    eng.setMuted(true);
+    expect(eng.muted()).toBe(true);
+    expect(mgr.mutes).toEqual([true]);
+    expect(storage.writes).toBe(1);
+    expect(storage.values.has(SOUND_MUTE_KEY)).toBe(false); // attempted, then lost with the storage
+
+    eng.setMuted(false); // the mute rule still holds here (a muted engine plays nothing), so lift it to be heard
+    eng.playSfx('hit'); // the game is still playable after both throws
+    expect(mgr.plays.map((p) => p.key)).toEqual(['hit']);
   });
 
   it('writes the master volume to the manager exactly once, at construction', () => {

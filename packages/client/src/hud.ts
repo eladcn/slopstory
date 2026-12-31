@@ -1,5 +1,12 @@
 import { type Room } from '@colyseus/sdk';
-import { ANNOUNCE_LIFETIME_MS, MAX_PLAYERS, VIEWPORT_H, expToNext } from '@slopstory/shared';
+import {
+  ANNOUNCE_LIFETIME_MS,
+  MAX_PLAYERS,
+  VIEWPORT_H,
+  expToNext,
+  type WorldTheme,
+} from '@slopstory/shared';
+import { loopPoints, type AudioEngine } from './audio';
 
 // Structure, classes and copy come from design/hud/hud.html, and the bottom-right strip from
 // design/combat/combat.html; every value is a token from design/system/tokens.css.
@@ -674,6 +681,23 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
 /** What the sound column says about an engine: the player's word beats the browser's button. */
 export function syncSound(hud: Hud, sound: { muted(): boolean; blocked(): boolean }): void {
   hud.setSound(sound.muted() ? 'muted' : sound.blocked() ? 'blocked' : undefined);
+}
+
+/** One gesture's answer for the sound: wake the context, ask for the bed, and let the column speak for the result. */
+export function wireSound(
+  hud: Hud,
+  readEngine: () => AudioEngine | undefined,
+  theme: WorldTheme,
+): () => void {
+  const wake = (): void => {
+    const eng = readEngine();
+    if (!eng) return;
+    eng.resume();
+    eng.playTheme(theme.key, loopPoints(theme.durationSec, theme.loopFadeMs));
+    syncSound(hud, eng);
+  };
+  hud.setOnEnableSound(wake); // the blocked button's own arm: its click is the criterion, not the pointerdown that precedes it
+  return wake;
 }
 
 /** Maps the room's lifecycle onto the HUD. Returns a function that drops every listener it added. */

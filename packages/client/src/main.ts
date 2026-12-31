@@ -6,32 +6,13 @@ import { token } from './tokens';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
 import { mountGate } from './gate';
-import { createAudio, setAudioEngine, type SoundManagerLike } from './audio';
+import { createAudio, setAudioEngine, storedMute, storeMute, type SoundManagerLike } from './audio';
 
 const root = document.getElementById('app')!;
 const gate = mountGate(root, () => {
   gate.unmount(); // the buttons leave the DOM here, so no door can be taken twice
   startGame();
 });
-
-// The sibling of the HUD's own hint key: a mute outlives the tab, and a throwing storage never outlives the page.
-const SOUND_MUTE_KEY = 'slopstory.sound.muted';
-
-function storedMute(): boolean {
-  try {
-    return localStorage.getItem(SOUND_MUTE_KEY) === 'true';
-  } catch {
-    return false; // a locked-down browser still boots, and boots unmuted
-  }
-}
-
-function storeMute(muted: boolean): void {
-  try {
-    localStorage.setItem(SOUND_MUTE_KEY, String(muted));
-  } catch {
-    // the choice is lost with the storage, never with the game
-  }
-}
 
 /** What the three managers Phaser may hand out really answer at runtime; the union's types name them unevenly. */
 interface SoundSurface {
@@ -86,8 +67,8 @@ function startGame(): void {
   setAudioEngine(
     createAudio(soundManager(game), {
       volume: MASTER_VOLUME,
-      isMuted: storedMute,
-      persist: storeMute,
+      isMuted: () => storedMute(() => localStorage),
+      persist: (muted) => storeMute(() => localStorage, muted),
     }),
   );
 }
