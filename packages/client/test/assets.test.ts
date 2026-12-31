@@ -1,10 +1,12 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { MAIN_WORLD, SOUND_FADE_MS } from '@slopstory/shared';
 import { bake } from '../tools/generate-assets';
 import { decodePng } from '../tools/png';
 
@@ -367,6 +369,34 @@ function compareCell(
   expect([x, y, rgba]).toEqual([x, y, [r, g, b, 255]]);
 }
 
+/**
+ * The theme's real length, read the way a player's browser reads it: the granule position of the last
+ * Ogg page that carries samples, over the sample rate in the Vorbis identification header. No library.
+ */
+function oggDurationSec(bytes: Buffer): number {
+  let sampleRate = 0;
+  let lastGranule = 0n;
+  let offset = 0;
+  let pages = 0;
+  while (offset + 27 <= bytes.length && bytes.readUInt32LE(offset) === 0x5367674f /* OggS */) {
+    const segments = bytes.readUInt8(offset + 26);
+    let body = offset + 27 + segments;
+    for (let i = 0; i < segments; i++) body += bytes.readUInt8(offset + 27 + i)!;
+    const granule = bytes.readBigInt64LE(offset + 6);
+    if (granule > 0n && granule > lastGranule) lastGranule = granule;
+    if (sampleRate === 0) {
+      const id = bytes.subarray(offset, body).indexOf('\x01vorbis');
+      if (id >= 0) sampleRate = bytes.readUInt32LE(offset + id + 12);
+    }
+    offset = body;
+    pages++;
+  }
+  if (pages === 0 || sampleRate === 0 || offset !== bytes.length) {
+    throw new Error('the committed bytes are not a complete Ogg stream');
+  }
+  return Number(lastGranule) / sampleRate;
+}
+
 describe('the world atlas', () => {
   it('bakes the same bytes twice in one process and in a fresh one', () => {
     const first = tempDir();
@@ -515,5 +545,50 @@ describe('the world atlas', () => {
       // criterion 7: the four recipes come from the token sheet, so the credit has to say so
       expect(line).toContain('design/system/tokens.css');
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The map's theme is map data, so it is checked the way the atlas is — off the committed bytes and
+// off the map's own record of them, never off a note someone typed next to the file.
+// ---------------------------------------------------------------------------
+describe("the map's theme", () => {
+  const theme = MAIN_WORLD.theme!;
+  const committed = path.join(committedDir, 'audio', theme.file);
+
+  it('ships the bytes the item recorded, under the name and key the map names', () => {
+    expect(theme.key).toMatch(/^[a-z0-9-]+$/);
+    expect(theme.file).toBe(`${theme.key}.ogg`);
+    expect(existsSync(committed), `${theme.file} is not committed`).toBe(true);
+
+    const bytes = readFileSync(committed);
+    expect(bytes.subarray(0, 4).toString('latin1')).toBe('OggS');
+    expect(bytes.length).toBe(2_844_728);
+    expect(createHash('sha1').update(bytes).digest('hex')).toBe(
+      'bcae250d19c51db000a742daa2e1e16f12018686',
+    );
+  });
+
+  it('carries a length measured off those bytes rather than typed beside them', () => {
+    const measured = oggDurationSec(readFileSync(committed));
+    expect(Math.abs(theme.durationSec - measured)).toBeLessThan(0.05);
+    expect(theme.loopFadeMs).toBe(SOUND_FADE_MS); // the seam window is the design's, not the map's own
+  });
+
+  it('credits the person who released it, with the source they released it from', () => {
+    const credits = readFileSync(path.join(repoRoot, 'CREDITS.md'), 'utf8');
+    const line = credits.split('\n').find((candidate) => candidate.includes(theme.file));
+    expect(line, `CREDITS.md never names ${theme.file}`).toBeDefined();
+    expect(line).toContain('opengameart.org');
+    expect(line).toContain('Aureolus_Omicron');
+    expect(line).toContain('CC0');
+  });
+
+  it('is named by the map alone, so no scene can hard-code a path to it', () => {
+    const scenes = path.join(clientDir, 'src/scenes');
+    const sources = readdirSync(scenes)
+      .map((file) => readFileSync(path.join(scenes, file), 'utf8'))
+      .join('\n');
+    expect(sources).not.toContain(theme.file);
   });
 });

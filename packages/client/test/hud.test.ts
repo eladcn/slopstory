@@ -15,7 +15,7 @@ import {
 } from '@slopstory/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../server/test/helpers/server';
-import { createHud, type Hud, wireRoom } from '../src/hud';
+import { createHud, type Hud, syncSound, wireRoom } from '../src/hud';
 import { createPrediction, type Prediction } from '../src/prediction';
 import type { Room } from '@colyseus/sdk';
 
@@ -580,6 +580,7 @@ describe('game HUD', () => {
       'Space',
       '↑',
       'J',
+      'M',
       'H',
     ]);
     const hintText = text(hint);
@@ -891,6 +892,133 @@ describe('game HUD', () => {
         vi.useRealTimers();
       }
       hud.destroy();
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // The map has a theme, and design/sound/ lets the stage say exactly two things about it — the
+  // player's own silence, or the browser's. The column under the connection pill carries both, so it is
+  // read here rather than trusted from the sheet (it owns no rule of its own).
+  // ---------------------------------------------------------------------------
+  describe('the sound column', () => {
+    const column = (root: HTMLElement): HTMLElement =>
+      root.querySelector<HTMLElement>('.hud-sound')!;
+
+    /** A key pressed into a field of the page's own realm, which is where the guard earns its keep. */
+    function intoField(m: Mounted, code: string): void {
+      const input = m.root.ownerDocument.createElement('input');
+      m.root.append(input);
+      input.dispatchEvent(
+        new m.dom.window.KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }),
+      );
+    }
+
+    it('holds nothing while the stage is still joining, so it cannot claim a sound nobody permitted', () => {
+      const { root, hud } = mount();
+      expect([...column(root).children]).toHaveLength(0);
+      // the loading screen: the column is the second thing in the top-right column, under the pill
+      const right = root.querySelector('.hud-right')!;
+      const kids = [...right.children];
+      expect(kids.indexOf(column(root))).toBe(1);
+      expect(kids[0]!.classList.contains('pill')).toBe(true);
+      expect(kids[2]!.classList.contains('panel')).toBe(true);
+      hud.destroy();
+    });
+
+    it('says "Sound off" in neutral ink for the player\'s own silence, and nothing once they unmute', () => {
+      const { root, hud } = mount();
+      hud.setSound('muted');
+      const word = column(root).querySelector('span')!;
+      expect(text(word)).toBe('Sound off');
+      expect(word.className).toBe('pill pill--neutral');
+      expect(word.getAttribute('role')).toBe('status');
+      expect(column(root).querySelector('button')).toBeNull();
+
+      hud.setSound(undefined);
+      expect([...column(root).children]).toHaveLength(0);
+      hud.destroy();
+    });
+
+    it("hands the browser's silence to a real Enable sound button, and the button answers", () => {
+      const { root, hud } = mount();
+      let taps = 0;
+      hud.setOnEnableSound(() => {
+        taps++;
+      });
+      hud.setSound('blocked');
+
+      const button = column(root).querySelector('button')!;
+      expect(text(button)).toBe('Enable sound');
+      expect(button.tagName).toBe('BUTTON');
+      expect(button.getAttribute('type')).toBe('button');
+      expect(button.className).toBe('pill pill--button pill--warn');
+      expect(button.querySelector('.pill__dot')).not.toBeNull();
+      button.click();
+      expect(taps).toBe(1);
+
+      hud.setSound(undefined);
+      expect(column(root).querySelector('button')).toBeNull();
+      hud.destroy();
+    });
+
+    it('draws once per state, so a rebuild never sweeps the button out from under a keyboard', () => {
+      const { root, hud } = mount();
+      hud.setSound('blocked');
+      const button = column(root).querySelector('button');
+      hud.setSound('blocked');
+      expect(column(root).querySelector('button')).toBe(button);
+      hud.destroy();
+    });
+
+    // The rule that puts one of those three states on the screen is the engine's, not a caller's, and
+    // `syncSound` is the only translation — so the states are driven through an engine here. A fake is
+    // enough: the two reads are all it is asked, which is also why a play count can never move the column.
+    it("hands the browser's silence to the button, read off an engine that is only blocked", () => {
+      const { root, hud } = mount();
+      syncSound(hud, { muted: () => false, blocked: () => true });
+
+      const button = column(root).querySelector('button')!;
+      expect(button.tagName).toBe('BUTTON');
+      expect(text(button)).toBe('Enable sound');
+      hud.destroy();
+    });
+
+    it("lets the player's own silence answer before the browser's button does", () => {
+      const { root, hud } = mount();
+      // muted AND suspended: the choice the player made is the word the stage says
+      syncSound(hud, { muted: () => true, blocked: () => true });
+
+      expect(column(root).querySelector('button')).toBeNull();
+      const word = column(root).querySelector('span')!;
+      expect(text(word)).toBe('Sound off');
+      expect(word.className).toBe('pill pill--neutral');
+      expect(word.getAttribute('role')).toBe('status');
+      hud.destroy();
+    });
+
+    it('says nothing about an engine that is neither muted nor blocked', () => {
+      const { root, hud } = mount();
+      syncSound(hud, { muted: () => false, blocked: () => false });
+      expect([...column(root).children]).toHaveLength(0);
+      hud.destroy();
+    });
+
+    it('answers M with the mute, and leaves the letter to the field that holds it', () => {
+      const m = mount();
+      const taps: boolean[] = [];
+      m.hud.setOnMute(() => taps.push(true));
+
+      key(m, 'KeyM');
+      expect(taps).toHaveLength(1);
+
+      intoField(m, 'KeyM');
+      expect(taps).toHaveLength(1);
+
+      key(m, 'KeyH'); // the keys that were here before M are untouched, and the column outlives them
+      expect(taps).toHaveLength(1);
+      expect(m.root.querySelector('.hud-controls')!.hasAttribute('hidden')).toBe(true);
+      expect(column(m.root)).not.toBeNull();
+      m.hud.destroy();
     });
   });
 });

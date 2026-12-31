@@ -1,5 +1,6 @@
 import { type Room } from '@colyseus/sdk';
 import { kindOfMonsterId, sanitizeInput } from '@slopstory/shared';
+import { type LoopPoints } from './audio';
 import { type ChannelSnapshot } from './channels';
 import { type Prediction } from './prediction';
 
@@ -44,6 +45,18 @@ export interface DevtoolTexture {
   h: number;
 }
 
+/**
+ * What the sound engine is doing, read from outside: a test asserts the state and the play call, never
+ * audibility. `playCount` only ever counts a call the manager was actually handed.
+ */
+export interface DevtoolSound {
+  muted: boolean;
+  playCount: number;
+  theme?: string;
+  blocked: boolean;
+  loop?: LoopPoints;
+}
+
 declare global {
   interface Window {
     __slop?: {
@@ -57,6 +70,7 @@ declare global {
       pose: (id: string) => DevtoolPose | undefined;
       tags: () => string[];
       textures: () => Record<string, DevtoolTexture>;
+      sound: () => DevtoolSound;
       channels: () => ChannelSnapshot | undefined;
       channel: () => number | undefined;
       input: (moveX: number, jump: boolean, down?: boolean, up?: boolean, attack?: boolean) => void;
@@ -71,6 +85,7 @@ export function installDevtools(
   readPose: (id: string) => DevtoolPose | undefined,
   tags: () => string[],
   readTextures: () => Record<string, DevtoolTexture>,
+  readSound: () => DevtoolSound,
   readChannels: () => ChannelSnapshot | undefined,
 ): void {
   window.__slop = {
@@ -130,6 +145,8 @@ export function installDevtools(
     tags,
     // atlas region or boot-drawn rectangle — the only way a test can tell the two apart from outside
     textures: readTextures,
+    // the engine's own account: whether sound is permitted, muted, and what it has really been asked to play
+    sound: readSound,
     // the channel list as the player sees it, or nothing while it is shut
     channels: readChannels,
     // the channel this seat actually stands in, off the same wire entry the dialog reads

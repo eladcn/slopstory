@@ -56,6 +56,10 @@ export interface Hud {
   announceLevelUp(banner: { level: number; fromMaxHp: number; toMaxHp: number }): void;
   setSkin(skin: 'day' | 'high-contrast'): void;
   setOnReconnect(cb: () => void): void;
+  /** The sound column's three states: nothing, the player's own silence, or the browser's (design/sound/). */
+  setSound(state: 'muted' | 'blocked' | undefined): void;
+  setOnMute(cb: () => void): void;
+  setOnEnableSound(cb: () => void): void;
   destroy(): void;
 }
 
@@ -130,6 +134,7 @@ const MARKUP = `
 
   <div class="hud-anchor hud-right">
     <span class="pill pill--warn"><span class="pill__dot"></span>Joining</span>
+    <div class="hud-sound"></div>
     <div class="panel" role="status" aria-live="polite" aria-label="Players in this map" aria-busy="true">
       <span class="label visually-hidden">Loading player list</span>
       <span class="skeleton label" style="display:block;width:88px" aria-hidden="true">&nbsp;</span>
@@ -148,6 +153,7 @@ const MARKUP = `
         <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
         <li><span class="kbd">↑</span> Climb ladder</li>
         <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
         <li><span class="kbd">H</span> Hide this</li>
       </ul>
     </div>
@@ -276,6 +282,7 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   const rosterLabel = q<HTMLElement>('.hud-right .label:not(.skeleton)');
   const roster = q<HTMLElement>('.roster');
   const hint = q<HTMLElement>('.hud-controls');
+  const soundColumn = q<HTMLElement>('.hud-sound');
   const callout = q<HTMLElement>('.hud-callout[role="status"]');
   const calloutUrl = q<HTMLElement>('.callout__url');
   calloutUrl.textContent = opts.url;
@@ -304,7 +311,11 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
   let rosterCount = -1; // -1 while the roster is still a skeleton
   let calloutDismissed = false;
   let hintHidden = false;
+  // the last state the sound column was drawn in: a rebuild would drop Tab focus off the Enable sound button
+  let soundShown: 'muted' | 'blocked' | undefined;
   let onReconnect: (() => void) | undefined;
+  let onMute: (() => void) | undefined;
+  let onEnableSound: (() => void) | undefined;
 
   try {
     hintHidden = win?.localStorage.getItem(HINT_STORAGE_KEY) === 'hidden';
@@ -545,7 +556,45 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     root.dataset.skin = skin;
   }
 
+  /**
+   * The one element of design/sound/: absence is the playing state, the player's own silence is a word in
+   * neutral ink, and the browser's silence is a real button. The words tell the two apart, never the hue.
+   */
+  function setSound(state: 'muted' | 'blocked' | undefined): void {
+    if (state === soundShown) return;
+    soundShown = state;
+    if (state === undefined) {
+      soundColumn.replaceChildren();
+      return;
+    }
+    if (state === 'muted') {
+      const word = doc.createElement('span');
+      word.className = 'pill pill--neutral';
+      // the player cannot hear whether M did anything, so this word is the only confirmation they get
+      word.setAttribute('role', 'status');
+      word.textContent = 'Sound off';
+      soundColumn.replaceChildren(word);
+      return;
+    }
+    const button = doc.createElement('button');
+    button.className = 'pill pill--button pill--warn';
+    button.type = 'button';
+    const dot = doc.createElement('span');
+    dot.className = 'pill__dot';
+    button.append(dot, doc.createTextNode('Enable sound'));
+    button.addEventListener('click', () => onEnableSound?.());
+    soundColumn.replaceChildren(button);
+  }
+
   function onKeydown(event: KeyboardEvent): void {
+    if (event.code === 'KeyM') {
+      // the field answers for its own letters, and the check is by realm-safe tag, never instanceof
+      const field = event.target as HTMLElement | null;
+      const tag = field?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || field?.isContentEditable) return;
+      onMute?.();
+      return;
+    }
     if (event.code === 'KeyH') {
       hintHidden = !hintHidden;
       hint.hidden = hintHidden;
@@ -590,8 +639,15 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
     spawnFloat,
     announceLevelUp,
     setSkin,
+    setSound,
     setOnReconnect(cb: () => void): void {
       onReconnect = cb;
+    },
+    setOnMute(cb: () => void): void {
+      onMute = cb;
+    },
+    setOnEnableSound(cb: () => void): void {
+      onEnableSound = cb;
     },
     destroy(): void {
       doc.removeEventListener('keydown', onKeydown);
@@ -613,6 +669,11 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
       for (const el of added) el.remove();
     },
   };
+}
+
+/** What the sound column says about an engine: the player's word beats the browser's button. */
+export function syncSound(hud: Hud, sound: { muted(): boolean; blocked(): boolean }): void {
+  hud.setSound(sound.muted() ? 'muted' : sound.blocked() ? 'blocked' : undefined);
 }
 
 /** Maps the room's lifecycle onto the HUD. Returns a function that drops every listener it added. */

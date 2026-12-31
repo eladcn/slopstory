@@ -31,6 +31,7 @@ import {
   TICK_MS,
   VIEWPORT_W,
 } from '@slopstory/shared';
+import { loopPoints } from '../../src/audio';
 import { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../../server/test/helpers/server';
@@ -2026,6 +2027,120 @@ it('two tabs cross into another channel with the keyboard while the map keeps ru
     'channel 2 to hold both tabs',
   );
 }, 180_000);
+// The map's bed starts on the world's own cue and is asked for once. The tab reads the engine's
+// account — a playCount is a call handed to the sound manager, never a sound somebody heard.
+// ---------------------------------------------------------------------------
+
+/** This tab never lets the theme's bytes arrive, so Chrome's line for that aborted file is the case working. */
+const ABORTED_AUDIO = new RegExp(
+  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\/assets\/audio\/[a-z0-9-]+\.ogg$`,
+);
+
+/** What the sound engine reports, as src/devtools.ts declares it. */
+interface SlopSound {
+  muted: boolean;
+  playCount: number;
+  theme?: string;
+  blocked: boolean;
+  loop?: { startSec: number; fadeSec: number };
+}
+const soundIn = (page: Page): Promise<SlopSound> => page.evaluate(() => window.__slop!.sound());
+
+/** The engine's account and the column drawn from it, read in one breath so the two cannot disagree. */
+interface SoundAndColumn extends SlopSound {
+  column: { tagName: string; className: string; role: string | null; text: string }[];
+}
+const soundAndColumnIn = (page: Page): Promise<SoundAndColumn> =>
+  page.evaluate(() => ({
+    ...window.__slop!.sound(),
+    column: [...document.querySelector('.hud-sound')!.children].map((el) => ({
+      tagName: el.tagName,
+      className: el.className,
+      role: el.getAttribute('role'),
+      text: el.textContent ?? '',
+    })),
+  }));
+
+it('the map plays its own theme once with no gesture at all, and keeps its silence when its bytes are gone', async () => {
+  const tab = await open('theme', BASE_URL(dev.port));
+  await slopReady(tab.page);
+
+  const theme = MAIN_WORLD.theme!;
+  const heard = await poll(
+    () => soundIn(tab.page),
+    (s) => s.playCount === 1,
+    'the theme to be handed to the sound manager once',
+  );
+  // nothing has been typed or clicked in this tab: the world's own cue is the only thing that has happened
+  expect(heard).toEqual({
+    muted: false,
+    playCount: 1,
+    theme: theme.key,
+    blocked: false,
+    loop: loopPoints(theme.durationSec, theme.loopFadeMs),
+  });
+
+  // the keys and clicks a player does reach for: the bed already going, and staying one bed
+  await tab.page.keyboard.press('KeyJ');
+  await tab.page.mouse.click(200, 200);
+  await wait(100);
+  expect(await soundIn(tab.page)).toEqual(heard);
+
+  // the muted screen through a real keypress: the one non-empty column a tab this browser never blocks can
+  // show, and it is read in a single evaluate so the word on the stage cannot drift from the engine
+  await tab.page.keyboard.press('KeyM');
+  const muted = await poll(
+    () => soundAndColumnIn(tab.page),
+    (seen) => seen.muted && seen.column.length > 0,
+    'the mute key to reach the engine and the column',
+  );
+  expect(muted.muted).toBe(true);
+  expect(muted.column).toEqual([
+    { tagName: 'SPAN', className: 'pill pill--neutral', role: 'status', text: 'Sound off' },
+  ]);
+
+  await tab.page.keyboard.press('KeyM');
+  const unmuted = await poll(
+    () => soundAndColumnIn(tab.page),
+    (seen) => !seen.muted && seen.column.length === 0,
+    'the second mute key to give the sound back',
+  );
+  expect(unmuted.muted).toBe(false);
+  expect(unmuted.column).toHaveLength(0);
+
+  // the same world with only the theme's bytes held back: playable, silent, and no art dialog — that one
+  // belongs to the atlas alone, and a missing bed must never raise it
+  const starving = await open('no-theme', BASE_URL(dev.port), ABORTED_AUDIO, (request) =>
+    request.url().includes('/assets/audio/') ? void request.abort() : void request.continue(),
+  );
+  // whichever of the two screens the load lands on ends the wait, so the assertion says which one it was
+  const outcome = await poll(
+    () =>
+      starving.page.evaluate(() => ({
+        pill: document.querySelector('.pill')?.textContent ?? '',
+        dialog: [...document.querySelectorAll('[role="alertdialog"]')]
+          .filter((el) => !el.hasAttribute('hidden'))
+          .map((el) => el.textContent ?? '')
+          .join('|'),
+      })),
+    (seen) => seen.pill.includes('Connected') || seen.dialog.includes('Art failed to load'),
+    'the load to settle into the world or into the art failure',
+  );
+  expect(outcome.dialog, 'a theme that never arrived was read as the atlas failing').not.toContain(
+    'Art failed to load',
+  );
+  expect(outcome.pill, 'the world never came up without its theme').toContain('Connected');
+  expect(
+    await starving.page.evaluate(() => document.querySelectorAll('canvas').length),
+    'the world was never drawn',
+  ).toBeGreaterThan(0);
+
+  await slopReady(starving.page);
+  await wait(1000); // every chance for the load to fail and the world's cue to fire
+  const silent = await soundIn(starving.page);
+  expect(silent.playCount).toBe(0);
+  expect(silent.theme).toBeUndefined();
+}, 90_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);

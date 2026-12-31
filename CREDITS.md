@@ -1,10 +1,10 @@
 # Credits
 
-There are no third-party art or audio assets in this project. Every visual is generated in code by
-the team: the player avatars are still drawn at boot (`packages/client/src/scenes/BootScene.ts`,
-drawing the colours declared in `design/system/tokens.css`), and everything else the world shows —
-its tiles, its ladder rungs and the mob — arrives as committed files, listed below with its source,
-author and licence.
+Every visual in this project is generated in code by the team: the player avatars are still drawn at boot
+(`packages/client/src/scenes/BootScene.ts`, drawing the colours declared in `design/system/tokens.css`),
+and everything else the world shows — its tiles, its ladder rungs and the mob — arrives as committed
+files, listed below with its source, author and licence. The one committed file the team did not make is
+the map's theme, named in the same list.
 
 Font and engine credits: Phaser (MIT), Colyseus (MIT), Vite (MIT), Express (MIT).
 
@@ -22,3 +22,4 @@ it.
 - `packages/client/public/assets/world.png` — the atlas, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json` (the designed frames) and `design/system/tokens.css` (the four world recipes).
 - `packages/client/public/assets/world.json` — where each frame sits in the atlas, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json` (the designed frames) and `design/system/tokens.css` (the four world recipes).
 - `packages/client/public/assets/atlas-manifest.json` — the art files the atlas was baked from, baked by `packages/client/tools/generate-assets.ts` from `design/world/frames.json` (the designed frames) and `design/system/tokens.css` (the four world recipes).
+- `packages/client/public/assets/audio/fernhollow-glade.ogg` — the map theme, fetched from `https://opengameart.org/content/15-melodic-rpg-chiptunes` (15 Melodic RPG Chiptunes) as `rpgchip03_town.ogg` and renamed to the map's own name. Author: Aureolus_Omicron. Licence: CC0 ("CC0. No credit required").

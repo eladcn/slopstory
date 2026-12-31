@@ -1,4 +1,4 @@
-import { PLAYER_H } from './constants';
+import { PLAYER_H, SOUND_FADE_MS } from './constants';
 
 export interface Platform {
   x: number;
@@ -20,11 +20,23 @@ export interface SpawnMonster {
   kind: string;
 }
 
+/**
+ * The map's own music bed, authored beside the map: where the file is, the key it loads under, and the
+ * window its loop seam is cut from. `durationSec` is measured off the committed bytes, never typed.
+ */
+export interface WorldTheme {
+  file: string;
+  key: string;
+  durationSec: number;
+  loopFadeMs: number;
+}
+
 export interface World {
   name: string;
   platforms: Platform[];
   ladders: Ladder[];
   monsters: SpawnMonster[];
+  theme?: WorldTheme;
   spawn: { x: number; y: number };
   width: number;
   height: number;
@@ -48,6 +60,14 @@ export const MAIN_WORLD: World = {
   // one ambient mob on the ground run by spawn; its patrol (900..1500) is walked under the slab at
   // x 1216, whose top y 544 sits above the mob's feet at 640
   monsters: [{ kind: 'slime' }],
+  // the bed is map data: a scene never names a file, and the length is the granule position of the last
+  // Ogg page in the committed bytes over the Vorbis sample rate (107.662948 s), asserted in assets.test.ts
+  theme: {
+    file: 'fernhollow-glade.ogg',
+    key: 'fernhollow-glade',
+    durationSec: 107.663,
+    loopFadeMs: SOUND_FADE_MS,
+  },
   // design/hud/hud.html draws the player standing here (empty state: avatar left 1008, nameplate 1020) —
   // clear of the controls panel (x 16–248), the centred callout (x ~340–940) and the You chip (x >1176).
   // ponytail: 40px join stagger (MapRoom.onJoin) reaches the You chip by the 6th player; raise the
