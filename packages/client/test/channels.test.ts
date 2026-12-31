@@ -2,16 +2,31 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { CHANNEL_LIST_TTL_MS, MAIN_WORLD, MAX_CHANNELS, MAX_PLAYERS } from '@slopstory/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  CHANNEL_LIST_TTL_MS,
+  MAIN_WORLD,
+  MAP_IS_FULL,
+  MAX_CHANNELS,
+  MAX_PLAYERS,
+} from '@slopstory/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountChannelList, type ChannelList } from '../src/channels';
+import { firstJoinFailure } from '../src/scenes/GameScene';
+
+// The first-join seam lives on the scene, and the scene's module pulls Phaser in with it: the engine is
+// the one thing jsdom cannot hand a canvas, and the helper under test here touches none of it.
+vi.mock('phaser', () => ({ default: { Scene: class {} } }));
 
 // jsdom only, with `fetch` stubbed, exactly like gate.test.ts reads the gate: no Phaser, no SDK.
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const tokensCss = readFileSync(path.join(repoRoot, 'design/system/tokens.css'), 'utf8');
 const ORIGIN = 'http://localhost:2567';
 const MAP = MAIN_WORLD.name;
-const SERVER_SAYS_FULL = 'Map is full'; // the server's own refusal, packages/server/src/MapRoom.ts
+const SERVER_SAYS_FULL = MAP_IS_FULL; // the server's own refusal, packages/server/src/MapRoom.ts
+// design/world/channels.html's footer, written out here rather than read from the mock: the module's own
+// hint is what is under test. textContent flattens the `<kbd>` chips, so the two arrows arrive adjacent.
+const HINT_CHOOSE = '↑↓ Choose · Enter Join · Esc Close';
+const HINT_BACK = 'Esc Back';
 // the mock's skeleton row is three skeleton pieces: the label, the bar, the number
 const SKELETONS_PER_ROW = 3;
 
@@ -160,6 +175,7 @@ describe("the channel list opens on the mock's loading state", () => {
     );
     expect(text(dialog(m).querySelector('.dialog__title'))).toBe(`Channels · ${MAP}`);
     expect(s.sub).toBe('Loading populations…');
+    expect(s.hint).toBe(HINT_BACK); // nothing to choose yet, so the foot only offers the way out
     expect(s.rows).toHaveLength(MAX_CHANNELS);
     expect(s.skeletons).toBe(MAX_CHANNELS * SKELETONS_PER_ROW);
     expect(s.rows.every((r) => r.pop === null && r.fillClass === '')).toBe(true);
@@ -184,6 +200,7 @@ describe('the first poll', () => {
     const s = m.list.snapshot();
     expect(m.calls.every((url) => url === '/channels')).toBe(true);
     expect(s.sub).toBe(`The same map, different players · ${MAX_PLAYERS} per channel`);
+    expect(s.hint).toBe(HINT_CHOOSE); // the mock's foot: the keys the list actually answers
     expect(s.skeletons).toBe(0);
     expect(s.rows.map((r) => r.no)).toEqual(
       Array.from({ length: MAX_CHANNELS }, (_, i) => `Ch ${i + 1}`),
@@ -315,6 +332,7 @@ describe('a failed poll', () => {
     const s = m.list.snapshot();
     expect(s.alert).toBe('Disconnected — the channel list is not live.');
     expect(s.sub).toBe('Last known populations · not live');
+    expect(s.hint).toBe(HINT_BACK); // a stale list has nothing to choose either
     expect(s.rows.map((r) => r.pop)).toEqual(MOCK.map((r) => `${r.players}/${MAX_PLAYERS}`));
     expect(s.rows.every((r) => r.fillClass === 'meter__fill--stale')).toBe(true);
     // every row that had a pill now says it does not know; the standing row still says where it is
@@ -343,6 +361,7 @@ describe('a failed poll', () => {
     await until('the alert to appear', () => m.list.snapshot().alert !== null);
     const s = m.list.snapshot();
     expect(s.alert).toBe('Disconnected — the channel list is not live.');
+    expect(s.hint).toBe(HINT_BACK);
     expect(s.rows).toHaveLength(MAX_CHANNELS);
     expect(s.skeletons).toBe(MAX_CHANNELS * SKELETONS_PER_ROW);
     expect(s.button).toEqual({ label: 'Reconnect', disabled: false });
@@ -419,5 +438,16 @@ describe('a Full channel', () => {
     await wait(50);
     expect(m.joins, 'a Full channel was joined').toEqual([]);
     expect(m.list.snapshot().open).toBe(true);
+  });
+});
+
+describe("the first join's refusal", () => {
+  it("answers the room's own cap with the list, over the world that never started", () => {
+    expect(firstJoinFailure(new Error(MAP_IS_FULL))).toBe('channels');
+  });
+
+  it('answers anything else with the dead-connection scrim', () => {
+    expect(firstJoinFailure(new Error('no more rooms'))).toBe('disconnected');
+    expect(firstJoinFailure(MAP_IS_FULL)).toBe('disconnected'); // the server's words in a non-Error are no answer
   });
 });

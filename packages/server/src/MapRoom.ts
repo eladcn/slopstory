@@ -3,6 +3,7 @@ import {
   MAIN_WORLD,
   MAX_CHANNELS,
   MAX_PLAYERS,
+  MAP_IS_FULL,
   MONSTER_KINDS,
   RESPAWN_MS,
   TICK_MS,
@@ -90,7 +91,7 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
 
   onJoin(client: Client): void {
     // the cap is a game rule, so the rejection is ours to read; nothing is created for a rejected join
-    if (this.state.players.size >= MAX_PLAYERS) throw new Error('Map is full');
+    if (this.state.players.size >= MAX_PLAYERS) throw new Error(MAP_IS_FULL);
 
     const x = MAIN_WORLD.spawn.x + 40 * this.state.players.size;
     this.sims.set(client.sessionId, {

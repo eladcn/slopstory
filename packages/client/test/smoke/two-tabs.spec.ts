@@ -89,6 +89,12 @@ const ABORTED_ATLAS = new RegExp(
   String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\/assets\/world\.(png|json)$`,
 );
 
+/** This tab is taken offline on purpose mid-case, so Chrome's synthetic 524 for the requests the network
+ * cannot answer is the case working, the same way the gate's cold 401 is. */
+const OFFLINE_524 = new RegExp(
+  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\b524 \(unknown\)`,
+);
+
 /** The page opens on the account gate, so a smoke tab enters the way a visitor does: as a guest. */
 async function enterAsGuest(page: Page): Promise<void> {
   await poll(
@@ -1763,6 +1769,9 @@ const RUN: Held = [1, false, false, false];
 const RUN_PX = 8;
 /** an unpaused body walks ~90 px in this window: only the paused gate keeps it put */
 const PAUSED_MS = 600;
+/** the box is two cores and an offline tab has a keepalive window to run out before the HUD speaks */
+const OFFLINE_MS = 30_000;
+const REJOIN_MS = 30_000;
 
 /** puppeteer's own key names, which are the KeyboardEvent codes the design's keys are written in */
 type KeyName = Parameters<Page['keyboard']['press']>[0];
@@ -1813,8 +1822,27 @@ async function freeze(page: Page): Promise<{ x: number; mob: number }> {
   return { x: (await state(page)).x, mob: await mobAt(page) };
 }
 
+/** the HUD's own lost-connection state: its pill says so, or its callout is off screen */
+const hudIsDown = (page: Page): Promise<boolean> =>
+  page.evaluate(
+    () =>
+      (document.querySelector('.hud-right .pill')?.textContent ?? '').includes('Disconnected') ||
+      document.querySelector('[role="alertdialog"]')?.hasAttribute('hidden') === false,
+  );
+
+/** the HUD's own Reconnect control, driven the way the file drives `Play as guest` */
+const clickHudReconnect = (page: Page): Promise<boolean> =>
+  page.evaluate(() => {
+    const button = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+    ].find((b) => b.textContent === 'Reconnect');
+    if (!button) return false;
+    button.click();
+    return true;
+  });
+
 it('two tabs cross into another channel with the keyboard while the map keeps running behind the dialog', async () => {
-  const a = await open('chan-A', BASE_URL(dev.port));
+  const a = await open('chan-A', BASE_URL(dev.port), OFFLINE_524);
   const b = await open('chan-B', BASE_URL(dev.port));
   await slopReady(a.page);
   await slopReady(b.page);
@@ -1854,8 +1882,49 @@ it('two tabs cross into another channel with the keyboard while the map keeps ru
   expect(Math.abs(held.mob - parked.mob), 'the mob stopped behind the scrim').toBeGreaterThan(1);
   expect((await peersIn(a.page)).includes(bid), 'the map was torn down').toBe(true);
 
-  // the staged run goes first, so nothing but the close itself could still move the body
+  // the socket dies under the open list and the HUD's own Reconnect swaps the room beneath it: whatever
+  // ends the dialog, the body must walk again once the world is back
   await release(a.page);
+  await a.page.setOfflineMode(true);
+  await poll(
+    () => hudIsDown(a.page),
+    (down) => down,
+    "A's HUD to reach its disconnected state",
+    OFFLINE_MS,
+  );
+  await a.page.setOfflineMode(false); // connectivity is restored before any later assertion in this case
+  await poll(
+    () => clickHudReconnect(a.page),
+    (clicked) => clicked,
+    "A's HUD to offer its own Reconnect",
+    REJOIN_MS,
+  );
+  await poll(
+    () => peersIn(a.page),
+    (peers) => peers.includes(bid),
+    "A's roster to hold B again after the reconnect",
+    REJOIN_MS,
+  );
+  // the key is staged again on every sample — the swap takes the old prediction's staged input with it —
+  // and the measure starts on the first running frame, so neither a stale seat nor a respawn is a walk
+  let foot = Number.NaN;
+  await poll(
+    async () => {
+      await hold(a.page, RUN);
+      const s = await state(a.page);
+      if (!Number.isFinite(foot) && s.anim === 'run') foot = s.x;
+      return { ...s, foot };
+    },
+    (s) => s.anim === 'run' && Number.isFinite(s.foot) && s.x - s.foot > RUN_PX,
+    'the body to run again once the reconnect took the room from under the open list',
+    REJOIN_MS,
+  );
+  await release(a.page);
+
+  // the reconnect took the dialog with the room, so it opens again for the close nobody has clicked yet
+  await press(a.page, CHANNEL_KEY);
+  await listIsLive(a.page);
+  const reParked = (await state(a.page)).x;
   await press(a.page, 'Escape');
   await poll(
     () => channelsOf(a.page),
@@ -1864,13 +1933,13 @@ it('two tabs cross into another channel with the keyboard while the map keeps ru
   );
   expect(await wireChannel(a.page), 'Escape moved the tab to another channel').toBe(HOME);
   expect(
-    Math.abs((await state(a.page)).x - parked.x),
+    Math.abs((await state(a.page)).x - reParked),
     'the body moved across the open/close',
   ).toBeLessThan(1);
   await hold(a.page, RUN);
   await poll(
     () => state(a.page),
-    (s) => Math.abs(s.x - parked.x) > RUN_PX,
+    (s) => Math.abs(s.x - reParked) > RUN_PX,
     'the held input to move the avatar again',
   );
   await release(a.page);
@@ -1956,7 +2025,7 @@ it('two tabs cross into another channel with the keyboard while the map keeps ru
     (n) => n === 2,
     'channel 2 to hold both tabs',
   );
-}, 120_000);
+}, 180_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);

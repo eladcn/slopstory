@@ -3,6 +3,7 @@ import {
   ENGAGED_MOB_MS,
   GROUND_CAP_H,
   MAIN_WORLD,
+  MAP_IS_FULL,
   MONSTER_KINDS,
   PLAYER_H,
   PLAYER_W,
@@ -42,6 +43,11 @@ interface NetMonster {
 interface Avatar {
   sprite: Phaser.GameObjects.Sprite;
   tag: Phaser.GameObjects.Text;
+}
+
+/** The first join answers with the list for one refusal only: the room's own cap, said in its own words. */
+export function firstJoinFailure(error: unknown): 'channels' | 'disconnected' {
+  return error instanceof Error && error.message === MAP_IS_FULL ? 'channels' : 'disconnected';
 }
 
 export class GameScene extends Phaser.Scene {
@@ -110,7 +116,7 @@ export class GameScene extends Phaser.Scene {
       this.attachRoom(await this.client.joinOrCreate('map'));
     } catch (error) {
       // a full map is the one refusal the design answers with the list, not with a dead-connection scrim
-      if (error instanceof Error && /full/i.test(error.message)) this.openChannelList();
+      if (firstJoinFailure(error) === 'channels') this.openChannelList();
       else this.hud.setConnection('disconnected');
     }
   }
@@ -123,12 +129,16 @@ export class GameScene extends Phaser.Scene {
       mapName: MAIN_WORLD.name,
       current: () => (this.room?.state as { channel?: number } | undefined)?.channel,
       onJoin: (channel) => this.joinChannel(channel),
-      onClose: () => {
-        this.paused = false;
-        this.channels = undefined;
-        this.game.canvas.focus();
-      },
+      onClose: () => this.closeChannelList(),
     });
+  }
+
+  /** The dialog's one teardown: whatever ends it, the world must not be left paused against no dialog. */
+  private closeChannelList(): void {
+    this.channels?.destroy();
+    this.channels = undefined;
+    this.paused = false;
+    this.game.canvas.focus();
   }
 
   /** The server's own refusal, verbatim, is what the dialog prints; the current room survives it. */
@@ -147,8 +157,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private attachRoom(room: Room): void {
-    this.channels?.destroy(); // a re-join never inherits a dialog opened against the old room
-    this.channels = undefined;
+    this.closeChannelList(); // a re-join never inherits a dialog opened against the old room
     this.unwire?.();
     for (const avatar of this.sprites.values()) {
       avatar.sprite.destroy();

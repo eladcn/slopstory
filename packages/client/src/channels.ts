@@ -19,6 +19,8 @@ export interface ChannelSnapshot {
   skeletons: number;
   /** textContent of every focusable node in the dialog, in tab order */
   focusStops: string[];
+  /** the footer hint's text, the `<kbd>` spans flattened into one line */
+  hint: string;
   button: { label: string; disabled: boolean };
   rows: Array<{
     no: string;
@@ -386,6 +388,7 @@ export function mountChannelList(
         alert: alertEl.hidden ? null : (alertEl.textContent ?? ''),
         skeletons: list.querySelectorAll('.skeleton').length,
         focusStops: focusStops().map((el) => el.textContent ?? ''),
+        hint: hint.textContent ?? '',
         button: { label: primary.textContent ?? '', disabled: primary.disabled },
         rows: [...list.querySelectorAll<HTMLElement>('.channel')].map((li) => {
           const pop = li.querySelector<HTMLElement>('.channel__pop');
