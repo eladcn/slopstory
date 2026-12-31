@@ -42,11 +42,19 @@ export interface CharacterSeatRow {
   y: number;
 }
 
-/** The account behind a session cookie — the id is what the character routes resolve against. */
-export interface SessionAccountRow {
-  id: number;
+/**
+ * The session behind a token and the generation its account is on. A token is live only while the
+ * two agree, so every cookie read carries both — the id is what the character routes key on.
+ */
+export interface SessionRow {
+  account_id: number;
   handle: string;
+  generation: number;
+  active_generation: number;
 }
+
+/** The one generation column, shared by both tables' `CREATE` and their `ALTER`. */
+const GENERATION_COLUMN: [string, string] = ['generation', 'generation INTEGER NOT NULL DEFAULT 0'];
 
 /**
  * One list feeds the `CREATE` and the `ALTER`, so the DDL and the column migration cannot drift.
@@ -67,8 +75,9 @@ const CHARACTER_COLUMNS: [string, string][] = [
 interface Prepared {
   insertAccount: Statement<[string, string, number]>;
   accountByHandle: Statement<[string], AccountRow>;
-  insertSession: Statement<[string, number, number]>;
-  handleByToken: Statement<[string], SessionAccountRow>;
+  insertSession: Statement<[string, number, number, number]>;
+  sessionByToken: Statement<[string], SessionRow>;
+  bumpGeneration: Statement<[number], { generation: number }>;
   deleteSession: Statement<[string]>;
   insertCharacter: Statement<[number, string, string, number, number]>;
   characterByAccount: Statement<[number], CharacterRow>;
@@ -101,10 +110,16 @@ export function getStore(): Db {
       'SELECT id, handle, pass_hash FROM accounts WHERE handle = ?',
     ),
     insertSession: db.prepare(
-      'INSERT INTO sessions(token_hash, account_id, created_at) VALUES(?, ?, ?)',
+      'INSERT INTO sessions(token_hash, account_id, created_at, generation) VALUES(?, ?, ?, ?)',
     ),
-    handleByToken: db.prepare<[string], SessionAccountRow>(
-      'SELECT a.id AS id, a.handle AS handle FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?',
+    // the ONE cookie read: it carries both generations, so staleness is decided in exactly one place
+    sessionByToken: db.prepare<[string], SessionRow>(
+      `SELECT s.account_id AS account_id, a.handle AS handle, s.generation AS generation,
+              a.generation AS active_generation
+         FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?`,
+    ),
+    bumpGeneration: db.prepare<[number], { generation: number }>(
+      'UPDATE accounts SET generation = generation + 1 WHERE id = ? RETURNING generation',
     ),
     deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
     // the numbers are seeded here, beside the columns that own them: a row is never half a character
@@ -149,12 +164,14 @@ export function migrate(db: Db): void {
       id INTEGER PRIMARY KEY,
       handle TEXT NOT NULL UNIQUE,
       pass_hash TEXT NOT NULL,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      ${GENERATION_COLUMN[1]}
     );
     CREATE TABLE IF NOT EXISTS sessions(
       token_hash TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      ${GENERATION_COLUMN[1]}
     );
     CREATE TABLE IF NOT EXISTS characters(
       account_id INTEGER PRIMARY KEY,
@@ -164,7 +181,9 @@ export function migrate(db: Db): void {
       ${CHARACTER_COLUMNS.map(([, ddl]) => ddl).join(',\n      ')}
     );
   `);
-  addMissingCharacterColumns(db);
+  addMissingColumns(db, 'characters', CHARACTER_COLUMNS);
+  addMissingColumns(db, 'accounts', [GENERATION_COLUMN]);
+  addMissingColumns(db, 'sessions', [GENERATION_COLUMN]);
 }
 
 /**
@@ -172,10 +191,10 @@ export function migrate(db: Db): void {
  * before these columns were invented would throw on every query that names one: add what the live
  * file lacks, idempotently.
  */
-function addMissingCharacterColumns(db: Db): void {
-  const live = db.pragma('table_info(characters)') as { name: string }[];
+function addMissingColumns(db: Db, table: string, columns: [string, string][]): void {
+  const live = db.pragma(`table_info(${table})`) as { name: string }[];
   const have = new Set(live.map((column) => column.name));
-  for (const [name, ddl] of CHARACTER_COLUMNS) {
-    if (!have.has(name)) db.exec(`ALTER TABLE characters ADD COLUMN ${ddl}`);
+  for (const [name, ddl] of columns) {
+    if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
   }
 }
