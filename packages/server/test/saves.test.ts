@@ -837,6 +837,81 @@ describe('the save path', () => {
       await leave(room);
     }
   }, 60_000);
+
+  it('returns a body that died with its tab open to spawn whole, and keeps the row reading hp 0', async () => {
+    const cookie = await register(base, 'returned');
+    await nameCharacter(base, 'Returner', 'Vesper', cookie);
+    const room = await joinWith(base, cookie);
+    expect(mobOf(room), 'no mob on the patrol to die to').toBeDefined();
+
+    // spawn (x 1008) sits inside the patrol's 900..1500, so the dying is taken at the patrol's left
+    // bound: the touches drag the mob well right of spawn, and nothing re-touches the body on the way back
+    await until(
+      'the mob to reach the patrol left bound',
+      () => {
+        const m = mobOf(room);
+        return !!m && m.x <= 915;
+      },
+      30_000,
+    );
+    const chase = chaseTheMob(room);
+    try {
+      await until('the mob to kill the seat', () => live(room).hp === 0, 40_000);
+    } finally {
+      chase();
+    }
+    expect(live(room).anim, 'the wire never read the body as dead').toBe('dead');
+    const wrote = rowByName(db, 'Returner').saved_at;
+
+    await leave(room); // the tab closes on the corpse
+
+    const written = await waitForSavedAt(db, 'Returner', wrote, 10_000);
+    expect(written.hp, 'the death was never persisted at the leave').toBe(0);
+    expect(written.x, 'the body died on the spawn seat, so this case would prove nothing').not.toBe(
+      SPAWN_X,
+    );
+
+    const back = await joinWith(base, cookie);
+    try {
+      const seat = { ...live(back) };
+      expect(seat.maxHp, 'a returned body has no max hp').toBeGreaterThan(0);
+      expect(seat.hp, 'the body came back standing at zero hp').toBe(seat.maxHp);
+      expect(seat.anim, 'the body came back a corpse').not.toBe('dead');
+      expect(
+        Math.abs(seat.x - SPAWN_X),
+        'the body came back where the row lay, not at spawn',
+      ).toBeLessThan(PLAYER_W);
+      expect(seat.y).toBe(GROUND_Y);
+      const rest = await standOffPatrol(back); // clear of the band before any number is trusted
+      expect(rest.x, 'the returned body never walked').toBeLessThan(seat.x);
+      expect(rest.hp, 'the returned body was touched before it left the patrol').toBe(rest.maxHp);
+    } finally {
+      await leave(back);
+    }
+
+    // a guest reads no row, so its death is still the room's own respawn clock — and it stays unwritten
+    const rows = rowsWritten(db);
+    const guest = await joinWith(base);
+    try {
+      const hunt = chaseTheMob(guest);
+      try {
+        await until('the mob to kill the guest', () => live(guest).hp === 0, 40_000);
+      } finally {
+        hunt();
+      }
+      await until(
+        'the guest to stand whole at spawn again',
+        () => {
+          const g = live(guest);
+          return g.hp === g.maxHp && g.anim !== 'dead' && Math.abs(g.x - SPAWN_X) < PLAYER_W;
+        },
+        15_000,
+      );
+    } finally {
+      await leave(guest);
+    }
+    expect(rowsWritten(db), 'a row was written for a guest').toBe(rows);
+  }, 180_000);
 });
 
 describe('a save that throws', () => {
