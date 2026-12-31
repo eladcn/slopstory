@@ -97,6 +97,12 @@ const OFFLINE_524 = new RegExp(
   String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*(\b524 \(unknown\)|net::ERR_INTERNET_DISCONNECTED)`,
 );
 
+/** A brand-new account has no character yet, and the 404 that says so is the Create screen's door —
+ * the visit working, not a fault (the same courtesy the gate's 401 gets). */
+const DESIGNED_CHARACTER_404 = new RegExp(
+  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\/character$`,
+);
+
 /** The page opens on the account gate, so a smoke tab enters the way a visitor does: as a guest. */
 async function enterAsGuest(page: Page): Promise<void> {
   await poll(
@@ -487,13 +493,14 @@ async function openSignedIn(
   return tab;
 }
 
-/** The account behind the signed-in tab: registered on the first run, logged in on every run after. */
+/** The account behind the signed-in tab: registered on the first run, logged in on every run after,
+ * and holding the one character its session needs — without it the gate stops at the Create screen. */
 async function sessionToken(base: string, handle: string): Promise<string> {
   const body = JSON.stringify({ handle, password: 'longenough' });
-  const post = (route: string): Promise<Response> =>
+  const post = (route: string, cookie?: string): Promise<Response> =>
     fetch(`${base}${route}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
       body,
     });
   let res = await post('/auth/register');
@@ -501,6 +508,17 @@ async function sessionToken(base: string, handle: string): Promise<string> {
   if (!res.ok) throw new Error(`no session for ${handle}: ${res.status}`);
   const token = /slop_session=([^;]*)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
   if (!token) throw new Error(`no slop_session in the register response for ${handle}`);
+  // the character the gate asks for after Continue: named after its account, created once, kept after
+  const cookie = `slop_session=${token}`;
+  const probe = await fetch(`${base}/character`, { headers: { cookie } });
+  if (probe.status === 404) {
+    const named = await fetch(`${base}/character`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ name: handle.replace(/_/g, '-').slice(0, 12), look: 'Hollow' }),
+    });
+    if (!named.ok) throw new Error(`no character for ${handle}: ${named.status}`);
+  }
   return token;
 }
 
@@ -2142,6 +2160,103 @@ it('the map plays its own theme once with no gesture at all, and keeps its silen
   expect(silent.playCount).toBe(0);
   expect(silent.theme).toBeUndefined();
 }, 90_000);
+it('a fresh account walks the gate, names its character and enters the world through it', async () => {
+  const base = BASE_URL(dev.port);
+  // a handle and a character name no other case (or earlier run of this one) has ever claimed:
+  // the DB file persists, and the character table is unique by name for the life of the file.
+  // The handle is [a-z0-9_] and at most 16; the name is letters/digits and at most 12.
+  const stamp = Date.now().toString(36);
+  const handle = `c70${stamp}`;
+  const name = `p70${stamp}`;
+  const tab = track('create70', await openPage(browser, 'create70', base, DESIGNED_CHARACTER_404));
+
+  // through the real gate UI: the create tab, the fields filled, the one CTA press
+  await poll(
+    () =>
+      tab.page.evaluate(
+        (h: string, pw: string) => {
+          const createTab = [...document.querySelectorAll<HTMLButtonElement>('.tab')].find(
+            (b) => b.textContent === 'Create account',
+          );
+          const handleField = document.querySelector<HTMLInputElement>('input[name="handle"]');
+          const passwordField = document.querySelector<HTMLInputElement>('input[name="password"]');
+          const cta = document.querySelector<HTMLButtonElement>('.dialog__body .button--primary');
+          if (!createTab || !handleField || !passwordField || !cta) return false;
+          createTab.click();
+          handleField.value = h;
+          passwordField.value = pw;
+          cta.click();
+          return true;
+        },
+        handle,
+        'longenough',
+      ),
+    (clicked) => clicked,
+    'the gate to offer the create tab',
+  );
+
+  // register 201 → the one GET /character answers 404 → the Create screen, and no canvas yet
+  await poll(
+    () => tab.page.evaluate(() => document.querySelector('.dialog__title')?.textContent ?? ''),
+    (t) => t === 'Name your character',
+    'the Create screen after the fresh registration',
+  );
+  expect(await tab.page.evaluate(() => !!document.querySelector('canvas'))).toBe(false);
+
+  await tab.page.type('.input[name="name"]', name); // typing is allowed to be mechanical...
+  await poll(
+    () => tab.page.evaluate(() => document.querySelector('.cc-well .nametag')?.textContent ?? ''),
+    (t) => t === name,
+    'the preview tag to type along with the field',
+  );
+  // ...while the look and the submit ride the keyboard: Tab to the group, ArrowRight to the next
+  // look, Enter to go in (the Enter the dialog answers from a focused card)
+  await tab.page.keyboard.press('Tab');
+  await tab.page.keyboard.press('ArrowRight');
+  // the arrow's own evidence, read before Enter: the Chosen mark and the preview are on the second look
+  await poll(
+    () =>
+      tab.page.evaluate(() => [
+        document.querySelector('.look--checked .look__name')?.textContent ?? '',
+        document.querySelector('.cc-well .sprite')?.className ?? '',
+      ]),
+    ([lookName, spriteClass]) =>
+      lookName === 'Vesper' && spriteClass === 'sprite sprite-hero--idle_0 sprite--look-2',
+    'the arrow key to move the Chosen mark and the preview to the second look',
+  );
+  await tab.page.keyboard.press('Enter');
+
+  // the POST 201 was the only thing that could start the world; MapRoom draws the names it deals
+  // itself (it never reads the character table), so what the world owes this tab is a live seat
+  await slopReady(tab.page);
+  const [seatList, tagList] = await poll(
+    () => Promise.all([rows(tab.page), tagsIn(tab.page)]),
+    ([seats, tags]) => seats.length === 1 && tags.length === 1,
+    'the world to hold this tab alone',
+  );
+  expect(seatList[0]).toMatch(/ · You$/);
+  expect(PLAYER_NAMES).toContain(seatList[0]!.replace(' · You', ''));
+  expect(tagList[0]).toBe(seatList[0]!.replace(' · You', ''));
+  expect(await pillText(tab.page)).toBe(`${handle} · Connected`);
+
+  // and the account keeps the character it made: the very next visit passes the gate on Continue
+  await tab.page.goto(base, { waitUntil: 'domcontentloaded' });
+  await poll(
+    () =>
+      tab.page.evaluate((h: string) => {
+        const cta = document.querySelector<HTMLButtonElement>('.dialog__foot .button--primary');
+        if (!cta || cta.textContent !== `Continue as ${h}`) return false;
+        cta.click();
+        return true;
+      }, handle),
+    (entered) => entered,
+    'the second visit to offer Continue, not a second Create',
+  );
+  await slopReady(tab.page);
+  expect(
+    await tab.page.evaluate(() => document.querySelector('.dialog__title')?.textContent ?? ''),
+  ).not.toBe('Name your character');
+}, 120_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);

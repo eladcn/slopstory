@@ -1,18 +1,55 @@
 /// <reference types="vite/client" />
 import '../../../design/system/tokens.css';
 import Phaser from 'phaser';
-import { MASTER_VOLUME, VIEWPORT_H, VIEWPORT_W } from '@slopstory/shared';
+import { MAIN_WORLD, MASTER_VOLUME, VIEWPORT_H, VIEWPORT_W } from '@slopstory/shared';
 import { token } from './tokens';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
-import { mountGate } from './gate';
+import { mountGate, type EnterMode } from './gate';
+import { enterAccount, mountCharacterCreation, type CharacterCreation } from './character';
 import { createAudio, setAudioEngine, storedMute, storeMute, type SoundManagerLike } from './audio';
 
 const root = document.getElementById('app')!;
-const gate = mountGate(root, () => {
+
+let gate = mountGate(root, enter);
+let creation: CharacterCreation | undefined;
+// One door only: taken the moment the world starts or the Create screen goes up, so a click landing
+// while the account probe is still in flight cannot take a second door over the first. `Not me — go
+// back` hands it back, because that player is standing at the gate again with nothing started.
+let entered = false;
+
+// The guest door opens on the world at once; the account door asks the server whether this session
+// already has a character first, and a session with none gets the Create screen instead (#70).
+function enter(mode: EnterMode): void {
+  if (entered) return; // the first door taken is the only door
+  if (mode === 'guest') enterWorld();
+  else enterAccount({ enterWorld, createCharacter, started: () => entered });
+}
+
+// The single place the game is started: every door, and only a finished character, arrives here.
+function enterWorld(): void {
+  entered = true;
   gate.unmount(); // the buttons leave the DOM here, so no door can be taken twice
+  creation?.unmount();
+  creation = undefined;
   startGame();
-});
+}
+
+// Over the stage, not behind the gate: while it is up no world is started and no second dialog shows.
+function createCharacter(): void {
+  entered = true; // a mounted Create screen is a taken door too: a second probe stacks no second one
+  gate.unmount();
+  creation = mountCharacterCreation(root, {
+    mapName: MAIN_WORLD.name,
+    onCreate: () => enterWorld(),
+    onBack: () => {
+      creation?.unmount();
+      creation = undefined;
+      entered = false; // back at the gate: the doors open again, and signing in works a second time
+      gate = mountGate(root, enter); // back to the gate; still no game started
+    },
+  });
+}
 
 /** What the three managers Phaser may hand out really answer at runtime; the union's types name them unevenly. */
 interface SoundSurface {
