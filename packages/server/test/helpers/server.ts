@@ -33,7 +33,9 @@ export interface TestServer {
 }
 
 /** Boot the real server (`packages/server/src/index.ts`) as a child process on a free PORT. */
-export async function startTestServer(opts: { dev?: boolean } = {}): Promise<TestServer> {
+export async function startTestServer(
+  opts: { dev?: boolean; env?: Record<string, string> } = {},
+): Promise<TestServer> {
   const port = await freePort();
   const child: ChildProcess = spawn(process.execPath, [tsx, serverEntry], {
     cwd: repoRoot,
@@ -42,6 +44,7 @@ export async function startTestServer(opts: { dev?: boolean } = {}): Promise<Tes
       ...process.env,
       PORT: String(port),
       NODE_ENV: opts.dev ? 'development' : 'production',
+      ...opts.env, // last: a test names its own database and its own knobs here
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
