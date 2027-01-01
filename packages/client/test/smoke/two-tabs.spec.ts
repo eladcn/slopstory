@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -2247,6 +2247,231 @@ it("a closed tab leaves no orphan name tag on the surviving tab's display list",
   console.log(`[reap] ${ownA} closed; B's display list reads ${JSON.stringify(seen.tags)}`);
 }, 120_000);
 
+// ---------------------------------------------------------------------------
+// The hero's own action art (#98). Input is staged the way every other case stages it, the frame the
+// body wears is read off the sprite itself, and the set names and cadences are read off the committed
+// manifest rather than restated here.
+// ---------------------------------------------------------------------------
+
+/** the committed manifest: the one place the hero sets, their order and their per-frame ms are written */
+const ATLAS_ART = JSON.parse(
+  readFileSync(path.join(repoRoot, 'packages/client/public/assets/atlas-manifest.json'), 'utf8'),
+) as { sets: Record<string, string[]>; frameMs: Record<string, number> };
+/** the frames of one hero set, in the order they were authored */
+const setOf = (set: string): string[] => ATLAS_ART.sets[set]!;
+/** long enough for the first state message to land and prediction to take over the local anim */
+const POSE_SETTLE_MS = 500;
+/** how long one full cycle of a set takes, on the manifest's own per-frame ms */
+const cycleMsOf = (set: string): number =>
+  setOf(set).reduce((total, name) => total + ATLAS_ART.frameMs[name]!, 0);
+/** every hero frame the atlas ships, mob sets aside: each is a region a test can name */
+const HERO_FRAME_KEYS = Object.entries(ATLAS_ART.sets)
+  .filter(([key]) => !key.startsWith('mob:'))
+  .flatMap(([, frames]) => frames);
+
+/** What the local sprite really wears, as src/devtools.ts declares it. */
+interface SlopPose {
+  rotation: number;
+  texture: string;
+  frame: string;
+  bottom: number;
+}
+/**
+ * The anim and the worn frame read in ONE turn of the page: the sim and the sprite are only both moved
+ * inside Phaser's update, so a sample taken across two evaluates can pair an anim with a draw that
+ * predates it and file a legitimate frame of another set as a defect.
+ */
+interface WornSample {
+  anim: string;
+  y: number;
+  serverX: number;
+  pose: SlopPose;
+}
+const wornIn = (page: Page, id: string): Promise<WornSample | undefined> =>
+  page.evaluate((pid: string) => {
+    const s = window.__slop!.state();
+    const pose = window.__slop!.pose(pid);
+    return pose ? { anim: s.anim, y: s.y, serverX: s.serverX, pose } : undefined;
+  }, id);
+
+/** the same staged input as `hold`, with the attack key added */
+const holdAttack = (
+  page: Page,
+  [mx, j, d, u, a]: [moveX: number, jump: boolean, down: boolean, up: boolean, attack: boolean],
+): Promise<unknown> =>
+  page.evaluate(
+    (m, jump, down, up, attack) => window.__slop!.input(m, jump, down, up, attack),
+    mx,
+    j,
+    d,
+    u,
+    a,
+  );
+
+/**
+ * The one shape all three action sets are asserted with: the body was sampled wearing the set, every
+ * sample is a frame that set actually ships, and the cycle really stepped — a set wired to another one
+ * fails the membership, a body frozen on one frame fails the step.
+ */
+function expectWears(seen: SlopPose[], set: string, what: string): void {
+  const names = seen.map((p) => p.frame);
+  expect(names.length, `${what}: the ${set} set was never sampled`).toBeGreaterThanOrEqual(4);
+  expect(
+    names.filter((name) => !setOf(set).includes(name)),
+    `${what}: the body wears something off the ${set} set ${JSON.stringify(setOf(set))}`,
+  ).toEqual([]);
+  expect(
+    new Set(names).size,
+    `${what}: the ${set} set never advanced past one frame`,
+  ).toBeGreaterThan(1);
+  // an atlas frame off the committed atlas, never a texture cut out of it or drawn at boot
+  expect(
+    [...new Set(seen.map((p) => p.texture))],
+    `${what}: the body is not worn off the committed atlas`,
+  ).toEqual(['world']);
+}
+
+it('a jumping body wears the atlas jump set and steps it across the airtime', async () => {
+  const tab = await open('pose-jump', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  const id = (await state(tab.page)).id;
+  await wait(POSE_SETTLE_MS); // prediction must own the local anim before a sample means anything
+
+  let prevY: number | undefined;
+  await poll(
+    () => state(tab.page),
+    (s) => {
+      const settled = prevY !== undefined && s.y === prevY && s.anim !== 'jump';
+      prevY = s.y;
+      return settled;
+    },
+    'the body at rest on the ground',
+  );
+
+  await hold(tab.page, [0, true, false, false]);
+  const worn: SlopPose[] = [];
+  await poll(
+    async () => {
+      const sample = await wornIn(tab.page, id);
+      if (!sample) return 'airborne';
+      if (sample.anim === 'jump') worn.push(sample.pose);
+      return worn.length > 0 && sample.anim !== 'jump' ? 'landed' : 'airborne';
+    },
+    (v) => v === 'landed',
+    'the body to leave the ground and come back down',
+    20_000,
+  );
+  await release(tab.page);
+
+  // the airtime is the jump's own: a body that never left the ground leaves this unsampled, not passing
+  expectWears(worn, 'jump', 'a jumping body');
+  console.log(
+    `[pose] jump sampled ${worn.length} frames off the ${JSON.stringify(setOf('jump'))} set, ` +
+      `one cycle ${cycleMsOf('jump')} ms: ${JSON.stringify([...new Set(worn.map((p) => p.frame))])}`,
+  );
+}, 90_000);
+
+it('a climbing body alternates both frames of the atlas climb set at their own ms', async () => {
+  const tab = await open('pose-climb', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  const id = (await state(tab.page)).id;
+
+  await driveUntil(
+    tab.page,
+    'reached the ladder',
+    (s) =>
+      near(s.y, GROUND_Y) && Math.abs(s.serverX + PLAYER_W / 2 - (LADDER.x + LADDER.w / 2)) < 28,
+    () => [1, false, false, false],
+  );
+
+  const ladderCenter = LADDER.x + LADDER.w / 2;
+  const worn: SlopPose[] = [];
+  let firstMidClimbAt = 0;
+  let lastMidClimbAt = 0;
+  await poll(
+    async () => {
+      const sample = await wornIn(tab.page, id);
+      // the same mid-climb band the ladder case samples, so the landing frame never reads as a climb
+      if (
+        sample &&
+        sample.anim === 'climb' &&
+        sample.y > DECK_Y + MID_CLIMB_MARGIN &&
+        sample.y < GROUND_Y - MID_CLIMB_MARGIN
+      ) {
+        worn.push(sample.pose);
+        const now = Date.now();
+        if (firstMidClimbAt === 0) firstMidClimbAt = now;
+        lastMidClimbAt = now;
+      }
+      const serverX = sample?.serverX ?? ladderCenter - PLAYER_W / 2;
+      const dx = ladderCenter - (serverX + PLAYER_W / 2);
+      const moveX = near(sample?.y ?? 0, GROUND_Y) && Math.abs(dx) > 12 ? Math.sign(dx) : 0;
+      await hold(tab.page, [moveX, false, false, true]);
+      return sample;
+    },
+    (sample) => sample !== undefined && near(sample.y, DECK_Y),
+    'stood on the high deck',
+    60_000,
+  );
+  await release(tab.page);
+
+  expectWears(worn, 'climb', 'a climbing body');
+  // a cadence the manifest owns: both frames, held long enough that one 160 ms frame cannot fake the set
+  expect(
+    [...new Set(worn.map((p) => p.frame))].sort(),
+    'the climb set never showed both of its frames',
+  ).toEqual([...setOf('climb')].sort());
+  expect(
+    lastMidClimbAt - firstMidClimbAt,
+    `the mid-climb sample window is shorter than one full ${JSON.stringify(setOf('climb'))} cycle`,
+  ).toBeGreaterThan(cycleMsOf('climb'));
+  console.log(
+    `[pose] climb sampled ${worn.length} frames over ${lastMidClimbAt - firstMidClimbAt} ms ` +
+      `(one cycle ${cycleMsOf('climb')} ms): ${JSON.stringify([...new Set(worn.map((p) => p.frame))])}`,
+  );
+}, 120_000);
+
+it('an attacking body wears the atlas attack set through a swing', async () => {
+  const tab = await open('pose-attack', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  const id = (await state(tab.page)).id;
+  await wait(POSE_SETTLE_MS); // prediction must own the local anim before a sample means anything
+
+  // the mob's patrol ends at 1500 and a swing has reach, so the body walks clear of it first: the case
+  // is about the art a swing wears, and a killed mob is the next case's problem, not this one's
+  await driveUntil(
+    tab.page,
+    'walked clear of the mob patrol',
+    (s) => s.serverX > 1600,
+    () => [1, false, false, false],
+  );
+  await release(tab.page);
+
+  const worn: SlopPose[] = [];
+  // a held attack key buys exactly one swing, so the key is pumped: each press re-opens the pose once
+  // its cooldown is spent, and the samples are taken only while the sim says the swing is live
+  let press = false;
+  await poll(
+    async () => {
+      const sample = await wornIn(tab.page, id);
+      if (sample && sample.anim === 'attack') worn.push(sample.pose);
+      await holdAttack(tab.page, [0, false, false, false, press]);
+      press = !press;
+      return new Set(worn.map((p) => p.frame)).size;
+    },
+    (distinct) => distinct > 1 && worn.length >= 8,
+    'a swing to step the attack set',
+    30_000,
+  );
+  await release(tab.page);
+
+  expectWears(worn, 'attack', 'an attacking body');
+  console.log(
+    `[pose] attack sampled ${worn.length} frames off the ${JSON.stringify(setOf('attack'))} set, ` +
+      `one cycle ${cycleMsOf('attack')} ms: ${JSON.stringify([...new Set(worn.map((p) => p.frame))])}`,
+  );
+}, 90_000);
+
 /** Where one texture's bytes come from, as src/devtools.ts declares it. */
 interface SlopTexture {
   source: 'atlas' | 'canvas' | 'missing';
@@ -2256,13 +2481,18 @@ interface SlopTexture {
 const texturesIn = (page: Page): Promise<Record<string, SlopTexture>> =>
   page.evaluate(() => window.__slop!.textures());
 const WORLD_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile', 'mob-slime'];
-const POSE_KEYS = ['jump', 'climb', 'attack'].flatMap((pose) =>
-  ['local', 'remote'].map((who) => `avatar-${pose}-${who}`),
-);
-// the hero body is drawn from these atlas regions in place, so they are regions a test can name
-const HERO_BODY_KEYS = ['idle_0', 'walk_0_contact', 'jump_rise', 'climb_0', 'attack_0_windup'];
+/** Every key the boot scene ever drew with its own pen: idle and run went with #97, the rest with #98. */
+const NEVER_BOOT_DRAWN_KEYS = [
+  'avatar-idle-local',
+  'avatar-idle-remote',
+  'avatar-run-local',
+  'avatar-run-remote',
+  ...['jump', 'climb', 'attack'].flatMap((pose) =>
+    ['local', 'remote'].map((who) => `avatar-${pose}-${who}`),
+  ),
+];
 
-it('the world is drawn out of the committed atlas and only the six poses are still boot-drawn', async () => {
+it('the world and every hero body are drawn out of the committed atlas and nothing is boot-drawn', async () => {
   const tab = await open('atlas-world', BASE_URL(dev.port));
   await slopReady(tab.page);
 
@@ -2280,29 +2510,25 @@ it('the world is drawn out of the committed atlas and only the six poses are sti
       h: 32,
     });
   }
-  for (const key of POSE_KEYS) {
-    expect(textures[key]?.source, `${key} is not a rectangle drawn at boot`).toBe('canvas');
-  }
-  for (const key of HERO_BODY_KEYS) {
+  // every frame a hero body can be worn in is a region of the committed atlas, reported by the atlas
+  for (const key of HERO_FRAME_KEYS) {
     expect(textures[key]?.source, `${key} is not a region of the committed atlas`).toBe('atlas');
   }
-  // the two boot-drawn rectangles #97 deleted must not come back on either identity
-  for (const key of [
-    'avatar-idle-local',
-    'avatar-idle-remote',
-    'avatar-run-local',
-    'avatar-run-remote',
-  ]) {
+  // none of the six rectangles may come back on either identity, and no seventh ever
+  for (const key of NEVER_BOOT_DRAWN_KEYS) {
     expect(textures, `${key} is boot-drawn again`).not.toHaveProperty(key);
   }
-  // exactly the six, not merely at least them: a seventh boot-drawn world rectangle is the defect
+  expect(
+    Object.keys(textures).filter((key) => key.startsWith('avatar-')),
+    'a boot-drawn avatar texture is back on the display list',
+  ).toEqual([]);
+  // nothing is drawn by the game any more: the boot scene mints no texture of its own
   expect(
     Object.entries(textures)
       .filter(([, seen]) => seen.source === 'canvas')
-      .map(([key]) => key)
-      .sort(),
-    'the boot-drawn set is not exactly the six poses',
-  ).toEqual([...POSE_KEYS].sort());
+      .map(([key]) => key),
+    'a texture is still drawn at boot',
+  ).toEqual([]);
   expect(
     Object.entries(textures).filter(([, seen]) => seen.source === 'missing'),
     'a texture the game names has no pixels behind it',
