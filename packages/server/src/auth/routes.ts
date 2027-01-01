@@ -158,6 +158,30 @@ export function createAuthRouter(): express.Router {
     res.setHeader('Set-Cookie', sessionCookie(token)).status(200).json({ handle: row.handle });
   });
 
+  /**
+   * The kicked tab's one door back: its cookie was retired by definition, so this reads the row by
+   * hash REGARDLESS of generation — the only route allowed to — and mints at the account the row
+   * itself names, never at one a header invents. A row that does not exist answers as any stranger.
+   */
+  router.post('/claim', (req, res) => {
+    const gate = allow(req.ip ?? 'unknown');
+    if (!gate.allowed) {
+      res.status(429).json({
+        error: tooMany(gate.retryAfterSeconds),
+        retryAfterSeconds: gate.retryAfterSeconds,
+      });
+      return;
+    }
+    const token = parseCookies(req.headers.cookie)[COOKIE];
+    const row = token === undefined ? undefined : statements().sessionByToken.get(tokenHash(token));
+    if (!row?.account_id) {
+      res.status(401).json({});
+      return;
+    }
+    const fresh = mint(row.account_id);
+    res.setHeader('Set-Cookie', sessionCookie(fresh)).status(200).json({ handle: row.handle });
+  });
+
   // The client never holds the save key, so this is the one HTTP door to a row's numbers and it is
   // checked field by field first — the same shape #69's 400 for a bad name took.
   router.post('/save', (req, res) => {
