@@ -1409,6 +1409,9 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
   // is the one whose clock the press is timed on, so it gets the foreground: a backgrounded tab runs its
   // own frames, and the input they carry, on the throttled clock.
   await a.page.bringToFront();
+  // the hit sting must ring once per blow the sweep sees, and watchFurniture's sampling collapses the
+  // repeated `-12` floats into one by design: this observer counts every append instead
+  await installFloatSpy(a.page);
   const kill = await watchFurniture(
     [
       { label: 'A', page: a.page },
@@ -1588,6 +1591,37 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
     `the level-up banner to dismiss itself (ANNOUNCE_LIFETIME_MS=${ANNOUNCE_LIFETIME_MS})`,
     ANNOUNCE_LIFETIME_MS + 3000,
   );
+
+  // 2e. the stings the same blows owed the stage: the hit rings once per hp decrease this tab's own
+  // sweep saw — counted as occurrences against the damage floats the sweep appended beside each one,
+  // so a sting fired per frame or per swing cannot pass — and the kill rings exactly once, in the tab
+  // that was paid for it: the watcher's copy of the death is as silent as its missing EXP float.
+  const sfxA = (await soundIn(a.page)).sfx;
+  const sfxB = (await soundIn(b.page)).sfx;
+  const floatsA = await floatsIn(a.page);
+  const damageA = floatsA.filter((f) => f.cls === 'float float--damage');
+  const blows = hpSteps.filter((s) => !s.endsWith('->gone'));
+  expect(
+    damageA.length,
+    `A floated ${damageA.length} damage numbers for ${blows.length} wire-confirmed blows off ${mobId} (${JSON.stringify(hpSteps)}, floats ${JSON.stringify(floatsA)})`,
+  ).toBeGreaterThanOrEqual(blows.length);
+  const hitsA = sfxA.filter((k) => k === 'hit.wav').length;
+  expect(
+    hitsA,
+    `the hit sting rang ${hitsA} times on ${mobId} while its sweep saw ${damageA.length} hp decreases (${JSON.stringify(sfxA)})`,
+  ).toBe(damageA.length);
+  expect(
+    hitsA,
+    `no hit sting answered the blows on ${mobId} (${JSON.stringify(sfxA)})`,
+  ).toBeGreaterThan(0);
+  expect(
+    sfxA.filter((k) => k === 'kill.wav').length,
+    `the kill sting must ring exactly once in the tab that felled ${mobId} (${JSON.stringify(sfxA)})`,
+  ).toBe(1);
+  expect(
+    sfxB.filter((k) => k === 'kill.wav').length,
+    `the tab that only watched ${mobId} leave the wire heard a kill sting (${JSON.stringify(sfxB)})`,
+  ).toBe(0);
 
   // 3. mid-death: swing at the patch it died on and nothing answers. A swing's pose lives ATTACK_ACTIVE_MS
   // of *simulated* time, which a starved headless tab drains inside one frame's catch-up burst — too short
@@ -1800,9 +1834,22 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
       `last confirmed hit (hp ${hpBefore} → ${hit1.hp}, both tabs)`,
   );
 
-  // 5. killable again — a delete is enough proof, no second respawn is waited for
+  // 5. killable again — a delete is enough proof, no second respawn is waited for. This time the
+  // attacker is muted: the sting and the play it would have raised must both stay at zero while the
+  // floats and the death itself keep happening exactly as the unmuted kill did.
+  await a.page.keyboard.press('KeyM');
+  await poll(
+    () => soundIn(a.page),
+    (s) => s.muted,
+    'the attacker tab to mute before the second kill',
+  );
+  const beforeMutedKill = {
+    sfx: (await soundIn(a.page)).sfx,
+    playCount: (await soundIn(a.page)).playCount,
+    damage: (await floatsIn(a.page)).filter((f) => f.cls === 'float float--damage').length,
+  };
   fighter.presses = 0;
-  await fellIt(fighter);
+  const mutedSteps = await fellIt(fighter);
   const goneAgain = await poll(
     idsInBoth,
     (ids) => !ids.a.includes(mobId) && !ids.b.includes(mobId),
@@ -1810,10 +1857,105 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
     30_000,
   );
   expect(goneAgain, 'the second kill deleted it from both wires too').toEqual({ a: [], b: [] });
+  const afterMutedKill = {
+    sfx: (await soundIn(a.page)).sfx,
+    playCount: (await soundIn(a.page)).playCount,
+    damage: (await floatsIn(a.page)).filter((f) => f.cls === 'float float--damage').length,
+  };
+  expect(afterMutedKill.sfx, 'a muted tab still handed the manager a sting').toEqual(
+    beforeMutedKill.sfx,
+  );
+  expect(afterMutedKill.playCount, 'a muted tab still reached the sound manager').toBe(
+    beforeMutedKill.playCount,
+  );
+  expect(
+    afterMutedKill.damage - beforeMutedKill.damage,
+    `the muted kill muted its feedback with it: the floats have to keep landing (${JSON.stringify(mutedSteps)})`,
+  ).toBeGreaterThanOrEqual(Math.max(1, mutedSteps.filter((s) => !s.endsWith('->gone')).length));
   console.log(
-    `[kill-and-respawn] killed again in ${fighter.presses} presses and it left both tabs`,
+    `[kill-and-respawn] killed again in ${fighter.presses} presses and it left both tabs, muted and silent`,
   );
 }, 240_000);
+
+it('the run, the jump, the climb, the whiffed swings and the touch stay silent, and so does the mute key', async () => {
+  const tab = await open('silent', BASE_URL(dev.port));
+  await slopReady(tab.page);
+
+  const stayed = async (what: string): Promise<void> => {
+    const keys = (await soundIn(tab.page)).sfx;
+    expect(keys, `${what} raised a sting (${JSON.stringify(keys)})`).toEqual([]);
+  };
+
+  // running, then jumping and its landing: the body moves through the world and the engine is asked for nothing
+  await hold(tab.page, [1, false, false, false]);
+  await wait(700);
+  await release(tab.page);
+  await stayed('a run across the ground');
+  await hold(tab.page, [0, true, false, false]);
+  await wait(600);
+  await release(tab.page);
+  await wait(400); // the landing
+  await stayed('a jump and its landing');
+
+  // up the ladder, where a swing can only whiff: the wind-up is on the design's silent list
+  await driveUntil(
+    tab.page,
+    'reached the ladder',
+    (s) =>
+      near(s.y, GROUND_Y) && Math.abs(s.serverX + PLAYER_W / 2 - (LADDER.x + LADDER.w / 2)) < 28,
+    () => [1, false, false, false],
+  );
+  await driveUntil(
+    tab.page,
+    'stood on the high deck',
+    (s) => near(s.y, DECK_Y),
+    (s) => {
+      const dx = LADDER.x + LADDER.w / 2 - (s.serverX + PLAYER_W / 2);
+      return [Math.abs(dx) > 12 ? (dx > 0 ? 1 : -1) : 0, false, false, true];
+    },
+  );
+  await release(tab.page);
+  for (let press = 0; press < 3; press++) {
+    await tab.page.evaluate(() => window.__slop!.input(0, false, false, false, true));
+    await wait(ATTACK_DOWN_MS);
+    await tab.page.evaluate(() => window.__slop!.input(0, false, false, false, false));
+    await wait(ATTACK_DOWN_MS);
+  }
+  await stayed('three whiffed swings from the deck');
+
+  // back down into the slime until the wire says the seat took a touch: being hit is silent too
+  const touchBy = Date.now() + 60_000;
+  for (;;) {
+    if (Date.now() > touchBy) expect.unreachable('the slime never touched the player');
+    const self = await tab.page.evaluate(() => window.__slop!.self());
+    if (self === undefined || self.dead || self.hp < self.maxHp) break;
+    const [s, mobs] = await Promise.all([
+      state(tab.page),
+      tab.page.evaluate(() => window.__slop!.monsters()),
+    ]);
+    const dx = (mobs[0]?.x ?? 0) - s.serverX;
+    await hold(tab.page, [Math.abs(dx) < 16 ? 0 : dx > 0 ? 1 : -1, false, false, false]);
+    await wait(50);
+  }
+  await release(tab.page);
+  await stayed('standing in the slime until it touched');
+
+  // and the mute key answers itself with the column's word, never a confirmation sting on either press
+  await tab.page.keyboard.press('KeyM');
+  await poll(
+    () => soundIn(tab.page),
+    (s) => s.muted,
+    'M to mute',
+  );
+  await stayed('the mute press');
+  await tab.page.keyboard.press('KeyM');
+  await poll(
+    () => soundIn(tab.page),
+    (s) => !s.muted,
+    'M to give the sound back',
+  );
+  await stayed('the unmute press');
+}, 180_000);
 
 // ---------------------------------------------------------------------------
 // The whole loop in one run: a mob patrols under both tabs, one tab kills it, the kill pays EXP and a
@@ -2919,6 +3061,16 @@ it('two tabs cross into another channel with the keyboard while the map keeps ru
     (n) => n === 2,
     'channel 2 to hold both tabs',
   );
+  // the reconnect and both channel switches re-joined seats whose mob state was stale on the new
+  // connection: a re-join starts the edge trackers from nothing, so no phantom sting may have rung
+  expect(
+    (await soundIn(a.page)).sfx,
+    'the channel switch or reconnect rang a phantom sting',
+  ).toEqual([]);
+  expect(
+    (await soundIn(b.page)).sfx,
+    'the channel switch or reconnect rang a phantom sting',
+  ).toEqual([]);
 }, 180_000);
 // The map's bed starts on the world's own cue and is asked for once. The tab reads the engine's
 // account — a playCount is a call handed to the sound manager, never a sound somebody heard.
@@ -2936,8 +3088,37 @@ interface SlopSound {
   theme?: string;
   blocked: boolean;
   loop?: { startSec: number; fadeSec: number };
+  sfx: string[];
 }
 const soundIn = (page: Page): Promise<SlopSound> => page.evaluate(() => window.__slop!.sound());
+
+interface SeenFloat {
+  cls: string;
+  text: string;
+}
+
+/**
+ * Count EVERY float the tab appends: the sampling watchFurniture collapses three identical `-12`
+ * floats into one by design, and the hit sting has to answer to each one separately.
+ */
+function installFloatSpy(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __slopFloats?: { cls: string; text: string }[] };
+    w.__slopFloats = [];
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node instanceof HTMLElement)
+            for (const el of node.matches('.float') ? [node] : [...node.querySelectorAll('.float')])
+              w.__slopFloats!.push({ cls: el.className, text: el.textContent ?? '' });
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+}
+const floatsIn = (page: Page): Promise<SeenFloat[]> =>
+  page.evaluate(
+    () =>
+      (window as unknown as { __slopFloats?: { cls: string; text: string }[] }).__slopFloats ?? [],
+  );
 
 /** The engine's account and the column drawn from it, read in one breath so the two cannot disagree. */
 interface SoundAndColumn extends SlopSound {
@@ -2976,6 +3157,7 @@ it('the map plays its own theme once with no gesture at all, keeps its silence w
     theme: theme.key,
     blocked: false,
     loop: loopPoints(theme.durationSec, theme.loopFadeMs),
+    sfx: [],
   });
 
   // the keys and clicks a player does reach for: the bed already going, and staying one bed
@@ -3074,8 +3256,9 @@ it('the map plays its own theme once with no gesture at all, keeps its silence w
 
   // the same world with only the theme's bytes held back: playable, silent, and no art dialog — that one
   // belongs to the atlas alone, and a missing bed must never raise it
+  // only the bed is aborted, never the stings: their loaderror silence is the boot's own case to make
   const starving = await open('no-theme', BASE_URL(dev.port), ABORTED_AUDIO, (request) =>
-    request.url().includes('/assets/audio/') ? void request.abort() : void request.continue(),
+    request.url().endsWith(MAIN_WORLD.theme!.file) ? void request.abort() : void request.continue(),
   );
   // whichever of the two screens the load lands on ends the wait, so the assertion says which one it was
   const outcome = await poll(

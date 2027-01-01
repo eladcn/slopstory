@@ -62,6 +62,8 @@ export interface DevtoolSound {
   theme?: string;
   blocked: boolean;
   loop?: LoopPoints;
+  /** the sfx keys the engine handed the manager, in play order, oldest dropped past 20 — `sfxKeys()` verbatim; the reader always carries the ledger, empty when nothing has been played, never absent */
+  sfx: string[];
 }
 
 declare global {

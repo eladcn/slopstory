@@ -247,4 +247,69 @@ describe('createAudio', () => {
     expect(mgr.plays.map((p) => p.key)).toEqual(['fernhollow-glade']);
     expect(eng.playCount()).toBe(1);
   });
+
+  // the sfx ledger: the same refusals as everywhere else, but no idempotence and a capped play order
+  it('hands the manager one sfx play and keeps its key once in the ledger', () => {
+    const { mgr, eng } = build();
+
+    eng.playSfx('hit');
+    expect(mgr.plays).toEqual([{ key: 'hit', loop: false }]);
+    expect(eng.sfxKeys()).toEqual(['hit']);
+    expect(eng.playCount()).toBe(1);
+
+    // the bed is a play, never a sting: it raises the count and stays out of the ledger
+    eng.playTheme('fernhollow-glade', LOOP);
+    expect(eng.sfxKeys()).toEqual(['hit']);
+    expect(eng.playCount()).toBe(2);
+  });
+
+  it('repeats an sfx key as often as it is asked: no theme-style idempotence on stings', () => {
+    const { mgr, eng } = build();
+
+    eng.playSfx('hit');
+    eng.playSfx('hit');
+    eng.playSfx('hit');
+    expect(mgr.plays).toHaveLength(3);
+    expect(eng.sfxKeys()).toEqual(['hit', 'hit', 'hit']);
+    expect(eng.playCount()).toBe(3);
+  });
+
+  it('a muted engine and a suspended context each keep neither the ledger nor the count', () => {
+    const muted = build({ storedMuted: true });
+    muted.eng.playSfx('hit');
+    muted.eng.playSfx('kill');
+    expect(muted.mgr.plays).toEqual([]);
+    expect(muted.eng.sfxKeys()).toEqual([]);
+    expect(muted.eng.playCount()).toBe(0);
+
+    const suspended = build();
+    suspended.mgr.state = 'suspended';
+    suspended.eng.playSfx('hit');
+    suspended.eng.playSfx('kill');
+    expect(suspended.mgr.plays).toEqual([]);
+    expect(suspended.eng.sfxKeys()).toEqual([]);
+    expect(suspended.eng.playCount()).toBe(0);
+  });
+
+  it('a manager that throws for a key leaves nothing in either account', () => {
+    const { mgr, eng } = build({ missing: ['hit'] });
+
+    eng.playSfx('hit');
+    expect(mgr.plays).toEqual([]);
+    expect(eng.sfxKeys()).toEqual([]);
+    expect(eng.playCount()).toBe(0);
+
+    // the throw is the key's, not the engine's: the next sting is booked as usual
+    eng.playSfx('kill');
+    expect(eng.sfxKeys()).toEqual(['kill']);
+    expect(eng.playCount()).toBe(1);
+  });
+
+  it('keeps the ledger in play order and drops only the 5 oldest of 25 plays, the count still 25', () => {
+    const { eng } = build();
+
+    for (let i = 0; i < 25; i++) eng.playSfx(`sfx-${i}`);
+    expect(eng.sfxKeys()).toEqual(Array.from({ length: 20 }, (_, i) => `sfx-${i + 5}`));
+    expect(eng.playCount()).toBe(25); // the cap trims the ledger, never the every-call-ever count
+  });
 });

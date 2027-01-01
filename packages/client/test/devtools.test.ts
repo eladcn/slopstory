@@ -56,7 +56,7 @@ function install(
     (pose ?? (() => undefined)) as never,
     () => [],
     () => ({}),
-    sound ?? (() => ({ muted: false, playCount: 0, blocked: false })),
+    sound ?? (() => ({ muted: false, playCount: 0, blocked: false, sfx: [] })),
     () => undefined,
   );
   return (globalThis as { window: { __slop: Slop } }).window.__slop;
@@ -155,6 +155,7 @@ describe('__slop.sound', () => {
         theme: 'fernhollow-glade',
         blocked: false,
         loop: { startSec: 107.263, fadeSec: 0.4 },
+        sfx: [],
       }),
     );
     expect(slop.sound()).toEqual({
@@ -163,6 +164,7 @@ describe('__slop.sound', () => {
       theme: 'fernhollow-glade',
       blocked: false,
       loop: { startSec: 107.263, fadeSec: 0.4 },
+      sfx: [],
     });
   });
 
@@ -177,6 +179,6 @@ describe('__slop.sound', () => {
       kind: 'guest',
       look: 'Hollow',
     });
-    expect(slop.sound()).toEqual({ muted: false, playCount: 0, blocked: false });
+    expect(slop.sound()).toEqual({ muted: false, playCount: 0, blocked: false, sfx: [] });
   });
 });

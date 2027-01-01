@@ -20,7 +20,7 @@ import { kindWord, tagIdentity, tagLook, tagSeat, type TagLook } from '../nameta
 import { token } from '../tokens';
 import { installDevtools, type DevtoolTexture } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
-import { WORLD_ATLAS } from './BootScene';
+import { SFX_FILES, WORLD_ATLAS } from './BootScene';
 
 interface NetPlayer {
   x: number;
@@ -308,6 +308,7 @@ export class GameScene extends Phaser.Scene {
             theme: eng?.theme(),
             blocked: eng?.blocked() ?? false,
             loop: eng?.loop(),
+            sfx: eng?.sfxKeys() ?? [],
           };
         },
         () => this.channels?.snapshot(),
@@ -541,6 +542,8 @@ export class GameScene extends Phaser.Scene {
       this.lastMobHp.set(id, mob.hp);
       if (seen === undefined || mob.hp >= seen) return;
       this.hud.spawnFloat('damage', `-${seen - mob.hp}`, seat.x, seat.y, scrollX);
+      // the same wire-confirmed edge the float and the chip answer to is the only thing that stings
+      this.audio?.playSfx(SFX_FILES.hit);
       this.hud.setEngagedMob({ id, name: kind.name, hp: mob.hp, maxHp: kind.hp });
       this.engaged = { id, at: performance.now() };
     });
@@ -556,6 +559,8 @@ export class GameScene extends Phaser.Scene {
           this.mobLift,
         );
         this.hud.spawnFloat('exp', `+${dead.exp} EXP`, seat.x, seat.y, scrollX);
+        // the sting inherits `paid` exactly as the float does: a watcher pays nothing and hears nothing
+        this.audio?.playSfx(SFX_FILES.kill);
       }
       sprite.destroy();
       this.mobSprites.delete(id);

@@ -59,6 +59,8 @@ export function storeMute(read: () => StorageLike | null | undefined, muted: boo
 export interface AudioEngine {
   playTheme(key: string, loop: LoopPoints): void;
   playSfx(key: string): void;
+  /** The sfx keys handed to the manager, in play order, oldest dropped past 20; a theme never appears here. */
+  sfxKeys(): string[];
   setMuted(muted: boolean): void;
   muted(): boolean;
   theme(): string | undefined;
@@ -87,6 +89,9 @@ export function createAudio(
   let themeKey: string | undefined;
   let loopWindow: LoopPoints | undefined;
   let plays = 0;
+  /** Only a key whose `play()` succeeded enters the ledger, so the mute/suspend/throw guards above are its only guards. */
+  const playedSfx: string[] = [];
+  const SFX_CAP = 20;
 
   mgr.volume = opts.volume; // one write, one master bus
 
@@ -119,7 +124,13 @@ export function createAudio(
     },
 
     playSfx(key): void {
-      play(key, false);
+      if (!play(key, false)) return; // the same path that increments `plays`, and nothing wider
+      playedSfx.push(key);
+      if (playedSfx.length > SFX_CAP) playedSfx.shift();
+    },
+
+    sfxKeys(): string[] {
+      return [...playedSfx];
     },
 
     setMuted(muted): void {

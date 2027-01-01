@@ -654,3 +654,124 @@ describe("the map's theme", () => {
     expect(sources).not.toContain(theme.file);
   });
 });
+
+// ---------------------------------------------------------------------------
+// The two stings are a fixed client-side set, so they are checked the same way the theme is — off
+// the committed bytes and off the item's record of them, never off a note typed next to the file.
+// ---------------------------------------------------------------------------
+describe('the hit and kill stings', () => {
+  const STINGS = [
+    { file: 'hit.wav', size: 274_476, sha1: '281c817e1bf83fd6940e51a757dcd9a0553a1aca' },
+    { file: 'kill.wav', size: 294_956, sha1: '16d87c51240cdde26536453ca00d3896477499d7' },
+  ] as const;
+  const audioDir = path.join(committedDir, 'audio');
+
+  /** The real samples, off the data chunk rather than the header a lying file could carry. */
+  function pcmPeakAndRms(bytes: Buffer): { peak: number; rms: number } {
+    let offset = 12; // past RIFF, the size and WAVE
+    while (offset + 8 <= bytes.length) {
+      const id = bytes.toString('latin1', offset, offset + 4);
+      const size = bytes.readUInt32LE(offset + 4);
+      if (id === 'data') {
+        const start = offset + 8;
+        const end = Math.min(start + size, bytes.length);
+        let peak = 0;
+        let sum = 0;
+        let samples = 0;
+        for (let i = start; i + 1 < end; i += 2) {
+          const sample = bytes.readInt16LE(i);
+          peak = Math.max(peak, Math.abs(sample));
+          sum += sample * sample;
+          samples++;
+        }
+        if (samples === 0) throw new Error('the data chunk carries no samples');
+        return { peak, rms: Math.sqrt(sum / samples) };
+      }
+      offset += 8 + size + (size % 2); // chunks pad to an even byte
+    }
+    throw new Error('the committed bytes carry no data chunk');
+  }
+
+  /**
+   * The sting's real length and the shape of its samples, read off the same bytes `pcmPeakAndRms`
+   * walks — the way `oggDurationSec` reads the theme, with no subprocess in front of the file.
+   */
+  function wavDurationSec(bytes: Buffer): {
+    durationSec: number;
+    channels: number;
+    sampleRate: number;
+    bitsPerSample: number;
+  } {
+    let offset = 12; // past RIFF, the size and WAVE
+    let channels = 0;
+    let sampleRate = 0;
+    let bitsPerSample = 0;
+    let blockAlign = 0;
+    let dataSize = -1;
+    while (offset + 8 <= bytes.length) {
+      const id = bytes.toString('latin1', offset, offset + 4);
+      const size = bytes.readUInt32LE(offset + 4);
+      if (id === 'fmt ') {
+        const fmt = offset + 8;
+        if (bytes.readUInt16LE(fmt) !== 1) throw new Error('the committed bytes are not PCM');
+        channels = bytes.readUInt16LE(fmt + 2);
+        sampleRate = bytes.readUInt32LE(fmt + 4);
+        blockAlign = bytes.readUInt16LE(fmt + 12);
+        bitsPerSample = bytes.readUInt16LE(fmt + 14);
+        if (bitsPerSample !== 16) throw new Error('the committed bytes are not 16-bit samples');
+        if (blockAlign !== channels * 2)
+          throw new Error("the fmt block's blockAlign disagrees with its channels and depth");
+      } else if (id === 'data') {
+        dataSize = size;
+      }
+      offset += 8 + size + (size % 2); // chunks pad to an even byte
+    }
+    if (sampleRate === 0) throw new Error('the committed bytes carry no fmt chunk');
+    if (dataSize < 0) throw new Error('the committed bytes carry no data chunk');
+    return { durationSec: dataSize / blockAlign / sampleRate, channels, sampleRate, bitsPerSample };
+  }
+
+  for (const sting of STINGS) {
+    it(`ships ${sting.file} as the bytes the item recorded, audible and under the ceiling`, () => {
+      expect(existsSync(path.join(audioDir, sting.file)), `${sting.file} is not committed`).toBe(
+        true,
+      );
+      const bytes = readAsset(audioDir, sting.file);
+      expect(bytes.subarray(0, 4).toString('latin1')).toBe('RIFF');
+      expect(bytes.subarray(8, 12).toString('latin1')).toBe('WAVE');
+      expect(bytes.length).toBe(sting.size);
+      expect(createHash('sha1').update(bytes).digest('hex')).toBe(sting.sha1);
+
+      const { peak, rms } = pcmPeakAndRms(bytes);
+      expect(peak, `${sting.file} is digital silence`).toBeGreaterThan(0);
+      expect(rms, `${sting.file} carries no audible energy`).toBeGreaterThan(0);
+
+      const { durationSec, channels, bitsPerSample } = wavDurationSec(bytes);
+      expect(durationSec, `${sting.file} carries no samples`).toBeGreaterThan(0);
+      expect(
+        durationSec,
+        `${sting.file} runs past the 2.0 s ceiling a sting must stay under`,
+      ).toBeLessThan(2.0);
+      // the header the length is measured off has to describe the same samples the decode above walked
+      expect(
+        [channels, bitsPerSample],
+        `${sting.file}'s fmt block disagrees with the two-channel 16-bit samples read off its data chunk`,
+      ).toEqual([2, 16]);
+    });
+
+    it(`credits ${sting.file} to the person who released it, with the source they released it from`, () => {
+      const credits = readFileSync(path.join(repoRoot, 'CREDITS.md'), 'utf8');
+      const line = credits.split('\n').find((candidate) => candidate.includes(sting.file));
+      expect(line, `CREDITS.md never names ${sting.file}`).toBeDefined();
+      expect(line).toContain('opengameart.org');
+      expect(line).toContain('wobbleboxx');
+      expect(line).toContain('CC0');
+    });
+  }
+
+  it('is named by the load table alone, so no scene can hard-code a path to a sting', () => {
+    const game = readFileSync(path.join(clientDir, 'src/scenes/GameScene.ts'), 'utf8');
+    for (const sting of STINGS)
+      expect(game, `GameScene hard-codes ${sting.file}`).not.toContain(sting.file);
+  });
+});
