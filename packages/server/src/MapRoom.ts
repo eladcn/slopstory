@@ -119,8 +119,15 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     // save wrote and a room never relocates a player across channels. loadCharacter already refused
     // anything it could not place, so there is nothing to clamp here; no row — or a guest — is spawn.
     const saved = accountId ? loadCharacter(accountId) : undefined;
-    const x = saved?.x ?? MAIN_WORLD.spawn.x + 40 * this.state.players.size;
-    const y = saved?.y ?? MAIN_WORLD.spawn.y;
+    // a row at hp 0 is a body that died with its tab open, and a death is not part of the snapshot: it
+    // comes back the way a death already puts it, whole at spawn. The row still reads hp 0 — refusing to
+    // seat a corpse is the read's business, never the writer's
+    const died = saved !== undefined && saved.hp <= 0;
+    // a hand-edited maxHp of zero cannot be the number that returns a body to life at hp 0
+    const whole = saved !== undefined && saved.maxHp > 0 ? saved.maxHp : baseMaxHp();
+    const seated = died ? undefined : saved;
+    const x = seated?.x ?? MAIN_WORLD.spawn.x + 40 * this.state.players.size;
+    const y = seated?.y ?? MAIN_WORLD.spawn.y;
     this.sims.set(client.sessionId, {
       x,
       y,
@@ -136,7 +143,7 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       attackCooldownLeftMs: 0,
       swingId: 0,
       hitThisSwing: new Set<string>(),
-      hp: saved?.hp ?? baseMaxHp(), // a fresh body at level 1; the wire entry is built from the same number below
+      hp: seated?.hp ?? whole, // a fresh body at level 1; the wire entry is built from the same number below
       dead: false,
     });
 
@@ -157,8 +164,8 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     player.kind = chosen ? KIND_CHARACTER : KIND_GUEST;
     // the server-side fallback is what makes a hand-edited look column harmless to every client
     player.look = isLook(identity.look) ? identity.look : LOOKS[0];
-    player.maxHp = saved?.maxHp ?? baseMaxHp();
-    player.hp = saved?.hp ?? player.maxHp;
+    player.maxHp = seated?.maxHp ?? whole;
+    player.hp = seated?.hp ?? player.maxHp;
     player.level = saved?.level ?? 1;
     player.exp = saved?.exp ?? 0;
     this.state.players.set(client.sessionId, player);
