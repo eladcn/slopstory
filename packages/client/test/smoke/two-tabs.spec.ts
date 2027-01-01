@@ -3246,6 +3246,13 @@ it('the kicked tab says why in one dialog and takes the world back with one clic
   );
   expect(scene).toEqual({ pressed: 'Play here instead', frozen: true, hurt: true });
 
+  // the pill path is this leave's rival and never gets to speak: a retired seat shows its own dialog
+  // and its connection pill stays whatever it was, never `Disconnected`
+  const pill = await a.page.evaluate(
+    () => document.querySelector('.hud-right .pill')?.textContent ?? '',
+  );
+  expect(pill).toContain('Connected');
+
   // one press: the button claims the account back for this tab and the world opens again
   const pressed = await poll(
     () =>
@@ -3269,6 +3276,10 @@ it('the kicked tab says why in one dialog and takes the world back with one clic
     (s) => s.serverX > aStart + 40,
     () => [1, false, false, false],
   );
+
+  // the re-entry left one strip behind, not two: the destroyed game's HUD is really gone
+  const strips = await a.page.evaluate(() => document.querySelectorAll('.hud-me').length);
+  expect(strips).toBe(1);
 
   // the tab that took the account away now holds the retired seat itself
   await poll(

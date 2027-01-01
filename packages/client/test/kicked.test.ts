@@ -104,10 +104,11 @@ describe('the kicked dialog', () => {
   it('freezes the canvas and paints the hurt body at the pose it was handed', () => {
     const { doc, canvas } = mount();
     expect(canvas.classList.contains('stage--frozen')).toBe(true);
-    const stage = doc.querySelector('.stage.stage--frozen')!;
-    expect(stage).not.toBeNull();
-    const hero = stage.querySelector<HTMLElement>('.sprite.sprite-hero--hurt_0')!;
+    const hero = doc.querySelector<HTMLElement>('.sprite.sprite-hero--hurt_0')!;
     expect(hero).not.toBeNull();
+    // the overlay carries the filter and nothing else: `.stage` would paint an opaque sky over the
+    // frozen world the dialog is meant to show behind it
+    expect(hero.parentElement?.className).toBe('stage--frozen');
     expect(hero.style.left).toBe('40px');
     expect(hero.style.top).toBe('100px');
     expect(hero.style.width).toBe('24px');

@@ -44,12 +44,13 @@ export function mountKicked(root: HTMLElement, opts: KickedSelf & { onPlayHere()
   const id = `slop-kicked-${++dialogs}`;
   const added: Element[] = [];
 
-  // the body that just stopped, DOM art off sprites.css, in a frozen stage over the canvas's own box
+  // the body that just stopped, DOM art off sprites.css. It sits in the canvas's own stage, not a new
+  // `.stage`: that class paints an opaque sky gradient and would hide the frozen world behind the dialog.
   const canvas = root.querySelector('canvas') ?? undefined;
   let unfreeze: (() => void) | undefined;
   if (canvas) {
     const stage = doc.createElement('div');
-    stage.className = 'stage stage--frozen';
+    stage.className = 'stage--frozen'; // the filter only: the hurt art desaturates with the world, as the mock has it
     Object.assign(stage.style, {
       position: 'absolute',
       left: `${canvas.offsetLeft}px`,
@@ -68,6 +69,7 @@ export function mountKicked(root: HTMLElement, opts: KickedSelf & { onPlayHere()
     });
     stage.append(hero);
     added.push(stage);
+    (canvas.parentElement ?? root).append(stage);
     unfreeze = freezeStage(canvas);
   }
 

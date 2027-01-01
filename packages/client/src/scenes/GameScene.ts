@@ -134,6 +134,9 @@ export class GameScene extends Phaser.Scene {
       mapName: MAIN_WORLD.name,
       url: location.origin,
     });
+    // `game.destroy()` emits DESTROY and never SHUTDOWN, so the DOM this scene owns has to be torn
+    // down on the event that really fires — otherwise a re-entry leaves the old strip stacked under it.
+    this.events.once('destroy', () => this.shutdown());
     this.hud.setOnReconnect(() => void this.reconnect());
 
     // armed unconditionally — while blocked, before the first snapshot, muted too: the player who never finds
