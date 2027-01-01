@@ -13,7 +13,7 @@ import {
   validatePassword,
 } from '@slopstory/shared';
 import { passwordHash, passwordVerify } from './passwords';
-import { statements, type SessionAccountRow } from './store';
+import { statements, type SessionRow } from './store';
 import { characterSummary, saveCharacter } from '../saves';
 import { allow } from './throttle';
 
@@ -49,16 +49,14 @@ export function identityFromCookie(header: string | null | undefined): {
   accountId: number;
 } {
   const empty = { handle: '', name: '', look: '', accountId: 0 };
-  const token = parseCookies(header)[COOKIE];
-  if (!token) return empty;
-  const account = statements().handleByToken.get(tokenHash(token));
-  if (!account) return empty;
-  const character = statements().characterByAccount.get(account.id);
+  const session = accountOfCookie(header);
+  if (!session) return empty;
+  const character = statements().characterByAccount.get(session.account_id);
   return {
-    handle: account.handle,
+    handle: session.handle,
     name: character?.name ?? '',
     look: character?.look ?? '',
-    accountId: account.id,
+    accountId: session.account_id,
   };
 }
 
@@ -71,6 +69,17 @@ const tokenHash = (token: string): string =>
   crypto.createHash('sha256').update(token).digest('hex');
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/**
+ * The one mint, shared by register and login: the account moves to a fresh generation and the new
+ * token is cut at it, which is what retires every cookie the account held before this sign-in.
+ */
+function mint(accountId: number): string {
+  const token = crypto.randomBytes(TOKEN_BYTES).toString('hex');
+  const generation = statements().bumpGeneration.get(accountId)?.generation ?? 1;
+  statements().insertSession.run(tokenHash(token), accountId, Date.now(), generation);
+  return token;
+}
 
 function credentials(req: express.Request): {
   handle: string;
@@ -105,17 +114,17 @@ export function createAuthRouter(): express.Router {
       });
       return;
     }
-    const st = statements();
     const now = Date.now();
-    const token = crypto.randomBytes(TOKEN_BYTES).toString('hex');
+    let accountId: number;
     try {
-      const inserted = st.insertAccount.run(handle, await passwordHash(password), now);
-      st.insertSession.run(tokenHash(token), Number(inserted.lastInsertRowid), now);
+      const inserted = statements().insertAccount.run(handle, await passwordHash(password), now);
+      accountId = Number(inserted.lastInsertRowid);
     } catch (err) {
       if ((err as { code?: string }).code !== 'SQLITE_CONSTRAINT_UNIQUE') throw err;
       res.status(409).json({ error: NAME_TAKEN });
       return;
     }
+    const token = mint(accountId);
     res.setHeader('Set-Cookie', sessionCookie(token)).status(201).json({ handle });
   });
 
@@ -139,8 +148,7 @@ export function createAuthRouter(): express.Router {
       res.status(401).json({ error: UNKNOWN_ACCOUNT });
       return;
     }
-    const token = crypto.randomBytes(TOKEN_BYTES).toString('hex');
-    statements().insertSession.run(tokenHash(token), row.id, Date.now());
+    const token = mint(row.id);
     res.setHeader('Set-Cookie', sessionCookie(token)).status(200).json({ handle: row.handle });
   });
 
@@ -159,7 +167,7 @@ export function createAuthRouter(): express.Router {
       return;
     }
     // the refusal above is the validator; these casts only restate what it already accepted
-    saveCharacter(account.id, {
+    saveCharacter(account.account_id, {
       level: body.level as number,
       hp: body.hp as number,
       maxHp: body.maxHp as number,
@@ -173,14 +181,14 @@ export function createAuthRouter(): express.Router {
   });
 
   router.post('/logout', (req, res) => {
+    // a stale or unknown cookie deletes nothing, exactly as it did when there was no row to delete
     const token = parseCookies(req.headers.cookie)[COOKIE];
-    if (token) statements().deleteSession.run(tokenHash(token));
+    if (token && accountOf(req)) statements().deleteSession.run(tokenHash(token));
     res.setHeader('Set-Cookie', sessionCookie('', 0)).status(204).end();
   });
 
   router.get('/me', (req, res) => {
-    const token = parseCookies(req.headers.cookie)[COOKIE];
-    const row = token ? statements().handleByToken.get(tokenHash(token)) : undefined;
+    const row = accountOf(req);
     if (!row) {
       res.status(401).json({});
       return;
@@ -191,9 +199,19 @@ export function createAuthRouter(): express.Router {
   return router;
 }
 
-function accountOf(req: express.Request): SessionAccountRow | undefined {
-  const token = parseCookies(req.headers.cookie)[COOKIE];
-  return token ? statements().handleByToken.get(tokenHash(token)) : undefined;
+/**
+ * The single cookie-to-account read behind every route: a token is live only at its account's current
+ * generation, so a retired cookie is answered exactly as one that never existed — no row, nothing.
+ */
+function accountOfCookie(header: string | null | undefined): SessionRow | undefined {
+  const token = parseCookies(header)[COOKIE];
+  if (!token) return undefined;
+  const row = statements().sessionByToken.get(tokenHash(token));
+  return row && row.generation === row.active_generation ? row : undefined;
+}
+
+function accountOf(req: express.Request): SessionRow | undefined {
+  return accountOfCookie(req.headers.cookie);
 }
 
 const NUMBERS_INVALID = 'Level, hp, max HP and EXP must be numbers of 0 or more';
@@ -233,7 +251,7 @@ export function createCharacterRouter(): express.Router {
       res.status(401).json({});
       return;
     }
-    const character = characterSummary(account.id);
+    const character = characterSummary(account.account_id);
     if (!character) {
       // 404 is a real state, not a failure: it is what puts the gate on the Create screen.
       res.status(404).json({});
@@ -271,7 +289,7 @@ export function createCharacterRouter(): express.Router {
     const stored = normalizeCharacterName(name);
     try {
       const now = Date.now();
-      statements().insertCharacter.run(account.id, stored, look, now, now);
+      statements().insertCharacter.run(account.account_id, stored, look, now, now);
     } catch (err) {
       const code = (err as { code?: string }).code;
       // PRIMARYKEY is an account that already holds its one character — the same refusal.
