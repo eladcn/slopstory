@@ -49,23 +49,14 @@ export class BootScene extends Phaser.Scene {
       g.strokeRect(outline / 2, top + outline / 2, PLAYER_W - outline, PLAYER_H - top - outline);
     };
 
-    // #97/#98 delete this block by putting the designer's hero frames on the avatar; until then the
-    // ten poses are the only art the game still draws at boot.
+    // #98 deletes this block too, by putting the designer's jump, climb and attack frames on the body;
+    // until then these three poses are the only art the game still draws at boot. The idle and run
+    // poses are not among them: #97 put the body on the atlas's own hero frames.
     for (const [identity, cssVar] of [
       ['local', '--avatar-local'],
       ['remote', '--avatar-remote'],
     ] as const) {
       const fill = tokenColor(cssVar);
-
-      body(fill, 0);
-      g.generateTexture(`avatar-idle-${identity}`, PLAYER_W, PLAYER_H);
-
-      body(fill, 2, () => {
-        g.fillStyle(ink);
-        g.fillRect(2, PLAYER_H - 8, 8, 8); // trailing leg
-        g.fillRect(PLAYER_W - 12, PLAYER_H - 4, 10, 4); // leading leg
-      });
-      g.generateTexture(`avatar-run-${identity}`, PLAYER_W, PLAYER_H);
 
       body(fill, 10, () => {
         g.fillStyle(ink);
