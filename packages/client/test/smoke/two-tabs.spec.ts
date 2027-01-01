@@ -2094,17 +2094,13 @@ it('one run closes the loop: patrol, kill, EXP, level up, touch death, respawn �
   await hold(a.page, [1, true, false, false]);
   // The body died at a run, so the drawn x is still catching up with the server's over LOCAL_SMOOTH_MS: a
   // sample taken mid-decay reads the run it was doing rather than a corpse walking. The settle is waited
-  // out on the drawn position itself — two samples of it that agree — rather than on a guessed sleep.
-  let lastDrawn: number | undefined;
+  // out on the fact the assertion needs — the drawn position has met the server's — not on two reads of it
+  // agreeing: two reads answer from the same frame when the page's rAF is starved, which declares a body
+  // still 8 px behind the server settled.
   await poll(
-    async () => {
-      const x = (await state(a.page)).x;
-      const settled = lastDrawn !== undefined && Math.abs(x - lastDrawn) < 0.05;
-      lastDrawn = x;
-      return settled;
-    },
-    (s) => s,
-    'the drawn position to settle after the death',
+    () => state(a.page),
+    (s) => Math.abs(s.x - s.serverX) < 0.05,
+    'the drawn position to settle on the server position after the death',
     1_500,
   );
   const deadSamples: string[] = [];

@@ -465,6 +465,22 @@ describe('drop-through and ladders over the real server', () => {
     );
     const dropMs = performance.now() - t0;
     await settle(pa);
+    // Settle's sleep is a wall clock that delivers fewer sim frames when the box is starved, which can
+    // leave the body airborne from our own still-held jump key when the window below starts sampling.
+    // Wait on the rest the assertion is about instead of on the sleep.
+    const restDeadline = performance.now() + 15_000;
+    let resting = false;
+    for (;;) {
+      const p = raw(a, id);
+      resting = !!p && p.onGround && p.y === STAND_Y;
+      if (resting || performance.now() > restDeadline) break;
+      await wait(FRAME_MS);
+    }
+    expect(
+      resting,
+      'the dropped body never came to rest on the ground — a pop-back onto the ledge, or a jump still ' +
+        `in flight from the release of the drop key: ${JSON.stringify(raw(a, id))}`,
+    ).toBe(true);
 
     // no pop-back: the ground stays the floor for a full second afterwards
     const ys: number[] = [];
