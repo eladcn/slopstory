@@ -193,9 +193,17 @@
   --sprite-h: 56px;             /* 28 src px */
   --sprite-anchor: bottom center;
   --mob-src: 16px;              /* the mob's source canvas is 16 x 16 = --mob-w x --mob-h */
-  --shadow-w: 24px;             /* the era's drop shadow: an ellipse under the feet */
+  --shadow-w: var(--avatar-w);  /* the era's drop shadow: an ellipse under the feet. As wide
+                                 * as the SIM BOX, not as wide as the drawn art (the hero draws
+                                 * 32 x 56 over a 24 x 48 box, the mob 32 x 32) -- one size for
+                                 * both bodies. Deliberate coupling: if the box changes the
+                                 * shadow follows it, because the shadow belongs to the box. */
   --shadow-h: 6px;
-  --shadow-color: rgba(23, 16, 41, 0.42);
+  /* The ink is --border-ink, not a second copy of it, and the wash is one number the
+   * sheet owns. Ruled DOM chrome (item #124): see .shadow below for why it is never
+   * baked and why no hex shadow token exists. */
+  --shadow-alpha: 0.42;
+  --shadow-color: color-mix(in srgb, var(--border-ink) calc(var(--shadow-alpha) * 100%), transparent);
   --nametag-gap: 4px;           /* source px between the sprite head and the tag */
 
   color-scheme: dark;
@@ -661,14 +669,26 @@ canvas,
 
 /* The era's drop shadow: an ink ellipse on the ground under the feet, not under the
  * body. It is what stops a jumping sprite from looking like a sticker floating in the
- * sky. Fixed width: it does not squash with jump height in step 4 (see the spec). */
+ * sky. Fixed width: it does not squash with jump height in step 4 (see the spec).
+ *
+ * DOM chrome by ruling (item #124), never an atlas frame. The atlas bakes alpha as 0 or
+ * 255 only -- there is no partial alpha to bake -- so a baked shadow is necessarily solid
+ * ink, and solid ink at 24 x 6 reads as a hole punched in the grass rather than a shadow
+ * (measured: design/system/README.md "Drop shadow"). A wash over an unknown surface is
+ * the compositor's job, so --shadow-color stays an alpha wash the generator cannot read and
+ * NO hex shadow token exists: the sheet's own paint is the one source. */
 .shadow {
   position: absolute;
   width: var(--shadow-w);
   height: var(--shadow-h);
   background: var(--shadow-color);
   border-radius: 50%;
-  transform: translateX(-50%);
+  /* Seated ON the ground, not above it. A caller passes the FEET line as `bottom`; this
+   * pushes the box down its own height so the ellipse's TOP edge is that line and the
+   * body's feet overlap its upper half. Before this the whole ellipse drew above the
+   * ground line, against the sky, where it is invisible (item #124). Both bodies pass the
+   * same line: the hero's 24 x 48 sim box and the mob's share the PLAYER_H baseline. */
+  transform: translate(-50%, var(--shadow-h));
 }
 
 /* ---- parallax layer: a .pxl-row is one depth band, translated by camera x x its
