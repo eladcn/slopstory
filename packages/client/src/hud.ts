@@ -347,7 +347,8 @@ export function createHud(root: HTMLElement, opts: { mapName: string; url: strin
 
   /**
    * One rule for both swatches: a guest wears the seat's plain avatar token, a character wears its
-   * own tunic — the token name, never `tokenColor()`, so the sheet stays authoritative at paint time.
+   * own tunic — the token's name handed to the DOM, never a number converted out of it, so the sheet
+   * stays authoritative at paint time and a token edit repaints without a rebuild.
    */
   function swatchColor(player: RosterPlayer): string {
     if (player.kind === KIND_GUEST) return `var(--avatar-${player.local ? 'local' : 'remote'})`;
