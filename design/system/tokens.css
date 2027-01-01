@@ -201,9 +201,10 @@
   --shadow-h: 6px;
   /* The ink is --border-ink, not a second copy of it, and the wash is one number the
    * sheet owns. Ruled DOM chrome (item #124): see .shadow below for why it is never
-   * baked and why no hex shadow token exists. */
+   * baked and why no hex shadow token exists. The wash itself is derived BELOW, at
+   * every skin root -- not here -- because var() is substituted where a custom property
+   * is DECLARED: a :root declaration would pin it to the day ink forever. */
   --shadow-alpha: 0.42;
-  --shadow-color: color-mix(in srgb, var(--border-ink) calc(var(--shadow-alpha) * 100%), transparent);
   --nametag-gap: 4px;           /* source px between the sprite head and the tag */
 
   color-scheme: dark;
@@ -249,6 +250,17 @@
   --avatar-local: #FFD400;
   --avatar-remote: #7FC8FF;
   --bevel: inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+/* The drop shadow's wash, derived once and declared AT the root AND at every skin root.
+ * A custom property's var() is substituted from the declaring element's own values and the
+ * finished result is what descendants inherit, so declaring this only on :root would freeze
+ * it to the day --border-ink and no [data-skin] re-declaration could ever reach it. Here the
+ * same one formula re-runs inside each skin: the shadow follows the skin's ink, and any skin
+ * added later inherits that behaviour for free -- no per-skin shadow line to forget. */
+:root,
+[data-skin] {
+  --shadow-color: color-mix(in srgb, var(--border-ink) calc(var(--shadow-alpha) * 100%), transparent);
 }
 
 /* ---- page frame: the game is a fixed 1280x704 stage, letterboxed, never stretched

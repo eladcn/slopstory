@@ -161,11 +161,22 @@ rendered side by side at the shipped 24 × 6 px over the two surfaces feet actua
 So the shadow stays the compositor's job: an alpha over a surface the design does not own cannot
 be baked. `--shadow-color` therefore stays an `rgba(...)` the generator cannot read, and **no hex
 shadow token is added** — adding one would be a second source for a colour the sheet already owns.
-Instead the value is derived once: `--shadow-alpha` 0.42 over `--border-ink` through `color-mix`,
-so the ink is never written twice and one number owns the wash. (The old literal repeated
-`--border-ink`'s own digits inside an `rgba()`, which is how it went unreadable by both
-`parseRootTokens` and the client's `tokenColor` in the first place.) One consequence worth knowing:
-the shadow now follows the skins, because `--border-ink` is what `[data-skin]` re-declares.
+Instead the value is derived from one formula — `--shadow-alpha` 0.42 over `--border-ink` through
+`color-mix` — so the ink is never written twice and one number owns the wash. (The old literal
+repeated `--border-ink`'s own digits inside an `rgba()`, which is how it went unreadable by both
+`parseRootTokens` and the client's `tokenColor` in the first place.)
+
+**One formula, declared at every skin root.** That formula is written once, in the block
+`:root, [data-skin] { … }` — *not* on `:root` alone. A custom property's `var()` is substituted from
+the declaring element's own values, and it is the finished value descendants inherit; declared on
+`:root` only, the wash would be pinned to the day `#171029` forever and no skin could re-tint it.
+Declared at each skin root, the shadow follows the skin's ink: measured in a browser under
+`[data-skin="high-contrast"]`, all 17 `.shadow` boxes in `design/world/identity.html` compute
+`color(srgb 0 0 0 / 0.42)` — the skin's own black — where under `day` and `dusk` they compute the
+day ink, byte-identical renders. So the high-contrast skin, the one that re-declares `--border-ink`,
+is re-tinted for free, and a skin added later inherits the behaviour with no per-skin shadow line to
+forget. The visible delta is small either way — 2.30:1 against day grass, and the high-contrast
+ground is dark — so this is about the sheet telling the truth to the client task that builds on it.
 
 **Seat — the contract, corrected.** A caller passes the **feet line** as `bottom`, exactly as it
 passes the feet line to `tagSeat` for the name tag; the rule pushes the box down its own height so
