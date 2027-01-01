@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { MAIN_WORLD, SOUND_FADE_MS } from '@slopstory/shared';
-import { HERO_SETS } from '../src/heroFrames';
+import { HERO_SETS, MOB_SETS, mobSet } from '../src/heroFrames';
 import { bake } from '../tools/generate-assets';
 import { decodePng } from '../tools/png';
 
@@ -22,20 +22,16 @@ const BAND = 'pxl-fore';
 
 /**
  * Everything the atlas ships that no code draws yet: the two hero hurt frames (no sim state asks for
- * one), the bramble shrub and the four parallax bands. The idle, walk, jump, climb and attack frames
- * left this list when #97 put the body on them; the four world recipes are drawn as textures of their
- * own and are named apart. A frame that starts being drawn has to leave this list, and that is the
- * point of the list.
+ * one), the bramble shrub at rest and in pain, and the four parallax bands. The idle, walk, jump,
+ * climb and attack frames left this list when #97 put the body on them, and the mob's walk frames when
+ * it started wearing them; the three world recipes are drawn as textures of their own and are named
+ * apart. A frame that starts being drawn has to leave this list, and that is the point of the list.
  */
 const ATLAS_FRAMES_NOT_YET_CONSUMED = [
   'bramble_die',
   'bramble_hurt',
   'bramble_idle_0',
   'bramble_idle_1',
-  'bramble_walk_0',
-  'bramble_walk_1',
-  'bramble_walk_2',
-  'bramble_walk_3',
   'hurt_0',
   'hurt_1',
   'pxl-far',
@@ -45,7 +41,7 @@ const ATLAS_FRAMES_NOT_YET_CONSUMED = [
 ];
 
 /** The generator-owned recipes — the only atlas keys the game asks for a texture of today. */
-const ATLAS_RECIPE_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile', 'mob-slime'];
+const ATLAS_RECIPE_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile'];
 
 interface RecipeRect {
   x: number;
@@ -78,9 +74,6 @@ function recipeSpecs(): Record<string, RecipeSpec> {
     { x: 0, y: 0, w: 32, h: 4, token: '--world-loam-light' },
     { x: 0, y: 20, w: 32, h: 12, token: '--world-loam-dark' },
   ];
-  const mobW = rootPx('--mob-w');
-  const mobH = rootPx('--mob-h');
-  const outline = rootPx('--avatar-outline'); // the mob's ring and underside inset both follow it
   return {
     'ground-cap': {
       w: 32,
@@ -104,25 +97,6 @@ function recipeSpecs(): Record<string, RecipeSpec> {
         { x: 0, y: 0, w: 32, h: 4, token: '--world-ladder-rung' },
         { x: 0, y: 12, w: 32, h: 4, token: '--world-ladder-rung' },
         { x: 0, y: 24, w: 32, h: 4, token: '--world-ladder-rung' },
-      ],
-    },
-    'mob-slime': {
-      w: mobW,
-      h: mobH,
-      rects: [
-        { x: 0, y: 0, w: mobW, h: mobH, token: '--mob-body' },
-        { x: outline, y: mobH - 8, w: mobW - outline * 2, h: 4, token: '--mob-body-dark' },
-        { x: 6, y: mobH - 4, w: 6, h: 2, token: '--mob-body-dark' },
-        { x: mobW - 12, y: mobH - 4, w: 6, h: 2, token: '--mob-body-dark' },
-        { x: 6, y: 4, w: 4, h: 4, token: '--mob-accent' },
-        { x: 14, y: 4, w: 4, h: 4, token: '--mob-accent' },
-        { x: 22, y: 4, w: 4, h: 4, token: '--mob-accent' },
-        { x: 6, y: 10, w: 4, h: 8, token: '--mob-eye' },
-        { x: mobW - 10, y: 10, w: 4, h: 8, token: '--mob-eye' },
-        ink(0, 0, mobW, outline),
-        ink(0, mobH - outline, mobW, outline),
-        ink(0, 0, outline, mobH),
-        ink(mobW - outline, 0, outline, mobH),
       ],
     },
   };
@@ -160,6 +134,7 @@ interface AtlasManifest {
   sets: Record<string, string[]>;
   frameMs: Record<string, number>;
   heroScale: { w: number; h: number };
+  mobScale: { w: number; h: number };
 }
 
 const design = JSON.parse(
@@ -220,17 +195,6 @@ function rootTokens(): Map<string, string> {
     if (token !== undefined && hex !== undefined) tokens.set(token, hex);
   }
   return tokens;
-}
-
-/** A `--foo: 12px` declaration out of the same `:root` block the colours come from. */
-function rootPx(token: string): number {
-  const rootBlock = /:root\s*\{([^}]*)\}/.exec(tokensCss)?.[1];
-  const px =
-    rootBlock === undefined
-      ? undefined
-      : new RegExp(`${token}:\\s*([0-9.]+)px`).exec(rootBlock)?.[1];
-  if (px === undefined) throw new Error(`tokens.css :root has no ${token} in px`);
-  return Number(px);
 }
 
 function rgb(hex: string): [number, number, number] {
@@ -454,7 +418,7 @@ describe('the world atlas', () => {
     expect(keys.filter((key) => !designed.includes(key))).toEqual([]);
   });
 
-  it('draws nothing out of the atlas as its own texture but the four recipes, and ships every frame the hero never wears', () => {
+  it('draws nothing out of the atlas as its own texture but the three recipes, and ships every frame no body wears', () => {
     const layout = JSON.parse(
       readAsset(committedDir, 'world.json').toString('utf8'),
     ) as AtlasLayout;
@@ -462,17 +426,37 @@ describe('the world atlas', () => {
       readAsset(committedDir, 'atlas-manifest.json').toString('utf8'),
     ) as AtlasManifest;
     const keys = Object.keys(layout.frames);
-    // the hero's own art is drawn IN PLACE off the atlas, so the atlas ships both what is worn and
-    // what is not: only the four recipes are cut out of it as textures of their own
-    const worn = HERO_SETS.map((set) => setOf(manifest, set)).flat();
+    // both bodies are drawn IN PLACE off the atlas, so the atlas ships what is worn and what is not:
+    // only the three recipes are cut out of it as textures of their own
+    const worn = [
+      ...HERO_SETS.map((set) => setOf(manifest, set)),
+      // the mob walks on the set its own anim names, the same mapping the scene wears it from
+      setOf(manifest, mobSet('run')),
+    ].flat();
     const shipped = [...worn, ...ATLAS_FRAMES_NOT_YET_CONSUMED];
     expect(keys.filter((key) => !ATLAS_RECIPE_KEYS.includes(key)).sort()).toEqual(
       [...shipped].sort(),
     );
     expect(shipped.filter((key) => !keys.includes(key))).toEqual([]);
     expect(ATLAS_RECIPE_KEYS.filter((key) => !keys.includes(key))).toEqual([]);
-    // nothing worn is listed as unused, and nothing unused is a hero frame the game could wear
+    // nothing worn is listed as unused, and nothing unused is a frame the game could wear
     expect(ATLAS_FRAMES_NOT_YET_CONSUMED.filter((key) => worn.includes(key))).toEqual([]);
+  });
+
+  // The mob is the second body drawn in place off the atlas, so its art is cut out by no recipe and its
+  // size is the manifest's second scale — read off the design's own mob canvas, never a token.
+  it('bakes the mob scale off the mob canvas frames.json declares and names the mob sets as authored', () => {
+    const manifest = JSON.parse(
+      readAsset(committedDir, 'atlas-manifest.json').toString('utf8'),
+    ) as AtlasManifest;
+    expect(manifest.mobScale).toEqual({
+      w: design.mobCanvas.cssW / design.mobCanvas.srcW,
+      h: design.mobCanvas.cssH / design.mobCanvas.srcH,
+    });
+    // every mob set the atlas ships, in frames.json's DECLARED order — the walk's four frames ARE the cadence
+    for (const set of MOB_SETS) {
+      expect(setOf(manifest, set), set).toEqual(design.frames[set]!.map((frame) => frame.name));
+    }
   });
 
   it('names the sets in the order they were authored and times every designed frame of its own', () => {

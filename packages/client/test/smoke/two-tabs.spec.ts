@@ -35,6 +35,7 @@ import {
   RUN_SPEED,
   TICK_MS,
   TOUCH_DAMAGE,
+  VIEWPORT_H,
   VIEWPORT_W,
 } from '@slopstory/shared';
 import { loopPoints } from '../../src/audio';
@@ -834,6 +835,73 @@ const monstersIn = (page: Page): Promise<SlopMonster[]> =>
 const mobIn = async (page: Page, id: string): Promise<SlopMonster | undefined> =>
   (await monstersIn(page)).find((m) => m.id === id);
 
+/**
+ * The body and the bar over it read in ONE turn of the page: the bar is placed from the sprite's own
+ * drawn top in the same update that wore the frame, so a seat can only be judged against that draw.
+ */
+interface MobSample {
+  y: number;
+  pose: SlopMobPose;
+  barCount: number;
+  barBottom: number;
+}
+const mobWornIn = (page: Page, id: string): Promise<MobSample | undefined> =>
+  page.evaluate((mid: string) => {
+    const mob = window.__slop!.monsters().find((m) => m.id === mid);
+    const pose = window.__slop!.mobPose(mid);
+    const bars = [...document.querySelectorAll('.mob__bar')] as HTMLElement[];
+    if (!mob || !pose || bars.length === 0) return undefined;
+    const bar = bars[0]!;
+    return {
+      y: mob.y,
+      pose,
+      barCount: bars.length,
+      barBottom: Number.parseFloat(bar.style.bottom),
+    };
+  }, id);
+/** the one token the bar is lifted off the drawn art by, read where it is authored rather than typed here */
+const mobLiftOf = (page: Page): Promise<number> =>
+  page.evaluate(() =>
+    Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue('--space-1'), 10),
+  );
+/** how tall the art a patrolling mob walks draws: the walk set's one source height times its own scale */
+const mobDrawnHeight = (): number => {
+  const heights = new Set(setOf('mob:walk').map((name) => frameRectOf(name).h));
+  if (heights.size !== 1) throw new Error('the mob walk set ships frames of more than one height');
+  return [...heights][0]! * ATLAS_ART.mobScale.h;
+};
+/** the same for width, which the facing flip rides */
+const mobDrawnWidth = (): number => {
+  const widths = new Set(setOf('mob:walk').map((name) => frameRectOf(name).w));
+  if (widths.size !== 1) throw new Error('the mob walk set ships frames of more than one width');
+  return [...widths][0]! * ATLAS_ART.mobScale.w;
+};
+/** how long the mob's cadence is watched for, and how often */
+const CADENCE_WINDOW_MS = 4_000;
+const CADENCE_POLL_MS = 20;
+/**
+ * The frames the mob wore over a fixed window, off the page's own clock. A body that steps its walk at
+ * the cadence the manifest declares changes frame a known number of times a second; one timed off
+ * another set's ms, or pinned to a single frame, cannot reach even half that count.
+ */
+const mobFrameSteps = async (page: Page, id: string): Promise<number> => {
+  let last: string | undefined;
+  let changes = 0;
+  let readings = 0;
+  const until = Date.now() + CADENCE_WINDOW_MS;
+  do {
+    const frame = await page.evaluate((mid: string) => window.__slop!.mobPose(mid)?.frame, id);
+    if (frame !== undefined) {
+      readings += 1;
+      if (last !== undefined && frame !== last) changes += 1;
+      last = frame;
+    }
+    await new Promise((resolve) => setTimeout(resolve, CADENCE_POLL_MS));
+  } while (Date.now() < until);
+  expect(readings, 'the page answered with no mob frame at all').toBeGreaterThan(20);
+  return changes;
+};
+
 // ---------------------------------------------------------------------------
 // The same facts read off the stage's DOM rather than the wire: the bar over a body, the engaged-mob
 // chip and the floats. Everything here is read with document.querySelectorAll, so the client's own
@@ -1565,6 +1633,17 @@ it('the mob patrols, three swings kill it in both tabs, and it walks its patrol 
     `the EXP float sat ${Math.abs(paidFloat!.left - anchor.left).toFixed(1)}px from the swing float at ` +
       `left ${anchor.left.toFixed(1)}, ${paidFloat!.at - anchor.at}ms apart (bound ${drift.toFixed(1)})`,
   ).toBeLessThanOrEqual(drift);
+
+  // and off the seat tagSeat names in ABSOLUTE numbers, not merely off the seat the swing's float wore —
+  // two floats moved together would agree with each other and neither with the body. The art's top is the
+  // ground run the mob walked less the height of the frames it walks them on, lifted by the design's token.
+  const mobArtTop = GROUND_Y + PLAYER_H - mobDrawnHeight();
+  const expSeatBottom = VIEWPORT_H - (mobArtTop - (await mobLiftOf(a.page)));
+  expect(
+    Math.abs(paidFloat!.bottom - expSeatBottom),
+    `the EXP float rose ${Math.abs(paidFloat!.bottom - expSeatBottom).toFixed(1)}px off the seat over a ` +
+      `body whose ${mobDrawnHeight()}px of art walks the ground run at y ${GROUND_Y}`,
+  ).toBeLessThan(0.5);
 
   const banners = kill.announcements.filter((x) => x.label === 'A');
   expect(
@@ -2379,11 +2458,26 @@ it("a closed tab leaves no orphan name tag on the surviving tab's display list",
 // manifest rather than restated here.
 // ---------------------------------------------------------------------------
 
-/** the committed manifest: the one place the hero sets, their order and their per-frame ms are written */
+/** the committed manifest: the one place the sets, their order, their per-frame ms and the two scales are written */
 const ATLAS_ART = JSON.parse(
   readFileSync(path.join(repoRoot, 'packages/client/public/assets/atlas-manifest.json'), 'utf8'),
-) as { sets: Record<string, string[]>; frameMs: Record<string, number> };
-/** the frames of one hero set, in the order they were authored */
+) as {
+  sets: Record<string, string[]>;
+  frameMs: Record<string, number>;
+  heroScale: { w: number; h: number };
+  mobScale: { w: number; h: number };
+};
+/** the committed atlas layout: where each frame sits, and how big it is at SOURCE size */
+const ATLAS_LAYOUT = JSON.parse(
+  readFileSync(path.join(repoRoot, 'packages/client/public/assets/world.json'), 'utf8'),
+) as { frames: Record<string, { frame: { x: number; y: number; w: number; h: number } }> };
+/** the source rect one atlas frame occupies, as the committed layout says */
+const frameRectOf = (name: string): { w: number; h: number } => {
+  const region = ATLAS_LAYOUT.frames[name]?.frame;
+  if (!region) throw new Error(`the committed atlas ships no ${name} frame`);
+  return { w: region.w, h: region.h };
+};
+/** the frames of one set, in the order they were authored */
 const setOf = (set: string): string[] => ATLAS_ART.sets[set]!;
 /** long enough for the first state message to land and prediction to take over the local anim */
 const POSE_SETTLE_MS = 500;
@@ -2402,6 +2496,13 @@ interface SlopPose {
   frame: string;
   flipX: boolean;
   bottom: number;
+  scaleX: number;
+  scaleY: number;
+}
+/** What a mob sprite really wears, and where its seat put it, as src/devtools.ts declares it. */
+interface SlopMobPose extends SlopPose {
+  x: number;
+  boxX: number;
 }
 /**
  * The anim and the worn frame read in ONE turn of the page: the sim and the sprite are only both moved
@@ -2539,6 +2640,109 @@ it('an attacking body wears the atlas attack set through a swing', async () => {
   );
 }, 90_000);
 
+it('the mob walks its own atlas frames, is drawn at its own scale and sits its furniture on that art', async () => {
+  const tab = await open('mob-frames', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  const mobs = await poll(
+    () => monstersIn(tab.page),
+    (seen) => seen.length > 0,
+    'the mob to reach the tab',
+    90_000,
+  );
+  const id = mobs[0]!.id;
+  const lift = await mobLiftOf(tab.page);
+  expect(Number.isNaN(lift), 'the design ships no --space-1 to lift the bar by').toBe(false);
+
+  // the four frames are the cadence AND the box: one source size, so the seat over a walking mob cannot jump
+  const rects = setOf('mob:walk').map((name) => frameRectOf(name));
+  expect(
+    [...new Set(rects.map((r) => `${r.w}x${r.h}`))],
+    'the mob walk set ships frames of more than one size',
+  ).toHaveLength(1);
+  const drawnW = mobDrawnWidth();
+  const drawnH = mobDrawnHeight();
+
+  // sample until the patrol has been walked both ways: a body seen facing one way only proves nothing about how it is drawn
+  const worn: SlopMobPose[] = [];
+  const grounded: MobSample[] = [];
+  const facings = new Set<number>();
+  await poll(
+    async () => {
+      const sample = await mobWornIn(tab.page, id);
+      if (sample) {
+        worn.push(sample.pose);
+        if (sample.y === GROUND_Y) grounded.push(sample);
+        facings.add(Math.sign(sample.pose.scaleX));
+      }
+      return facings.size;
+    },
+    (bothWays) => bothWays === 2 && worn.length >= 12,
+    'the mob to walk its patrol both ways',
+    90_000,
+  );
+  expect(grounded.length, 'the mob was never seen on the ground run it patrols').toBeGreaterThan(8);
+
+  // 1. the frames: what the mob wears is the set the atlas ships for a walking mob, off the atlas itself
+  expectWears(worn, 'mob:walk', 'a patrolling mob');
+  console.log(
+    `[mob-frames] walk sampled ${worn.length} frames off the ${JSON.stringify(setOf('mob:walk'))} ` +
+      `set, one cycle ${cycleMsOf('mob:walk')} ms, drawn ${drawnW}x${drawnH}: ` +
+      `${JSON.stringify([...new Set(worn.map((p) => p.frame))])}`,
+  );
+
+  // 2. the size: no texture has a height to lend any more, so it is the manifest's mob scale times the
+  // rect of the frame the sprite actually wears, and the facing rides the sign of the x scale
+  for (const pose of worn) {
+    const rect = frameRectOf(pose.frame);
+    expect(Math.abs(pose.scaleX) * rect.w, `${pose.frame} is not drawn ${drawnW}px wide`).toBe(
+      drawnW,
+    );
+    expect(Math.abs(pose.scaleY) * rect.h, `${pose.frame} is not drawn ${drawnH}px tall`).toBe(
+      drawnH,
+    );
+  }
+  expect(
+    [...facings].sort((p, q) => p - q),
+    'the patrol was only ever walked one way',
+  ).toEqual([-1, 1]);
+  expect(
+    [...new Set(worn.map((p) => p.flipX))],
+    'the mob mirrors with a flip flag instead of its scale',
+  ).toEqual([false]);
+
+  // 3. the seat, three readings of that one drawn height
+  for (const s of grounded) {
+    expect(s.barCount, 'one mob walks the stage, so one bar may sit over it').toBe(1);
+    expect(
+      Math.abs(s.pose.bottom - (s.y + PLAYER_H)),
+      `the mob's feet left the ${PLAYER_H}px sim box baseline`,
+    ).toBeLessThan(0.5);
+    expect(
+      Math.abs(s.pose.x - (s.pose.boxX + PLAYER_W / 2)),
+      `the mob's art is not centred on its own ${PLAYER_W}px sim box: art centre ${s.pose.x.toFixed(1)}, ` +
+        `box centre ${(s.pose.boxX + PLAYER_W / 2).toFixed(1)} (bound a quarter of the box)`,
+    ).toBeLessThan(PLAYER_W / 4);
+    expect(
+      Math.abs(s.barBottom - (VIEWPORT_H - (s.pose.bottom - drawnH - lift))),
+      `the bar does not sit ${lift}px over the ${drawnH}px of art the mob walks on`,
+    ).toBeLessThan(0.5);
+  }
+
+  // 4. the cadence: the walk steps at the ms ITS frames declare, counted over a window off the manifest.
+  // Half the declared count is the floor, because a 20 ms reading over a 90 ms frame misses steps.
+  const changes = await mobFrameSteps(tab.page, id);
+  const slowestFrameMs = Math.max(...setOf('mob:walk').map((name) => ATLAS_ART.frameMs[name]!));
+  const declared = CADENCE_WINDOW_MS / slowestFrameMs;
+  console.log(
+    `[mob-frames] cadence: ${changes} steps in ${CADENCE_WINDOW_MS}ms, ${declared} declared`,
+  );
+  expect(
+    changes,
+    `a walking mob stepped its ${setOf('mob:walk').length} frames ${changes} times in ` +
+      `${CADENCE_WINDOW_MS}ms, where the manifest declares one every ${slowestFrameMs}ms (${declared})`,
+  ).toBeGreaterThanOrEqual(declared / 2);
+}, 90_000);
+
 /** Where one texture's bytes come from, as src/devtools.ts declares it. */
 interface SlopTexture {
   source: 'atlas' | 'canvas' | 'missing';
@@ -2547,7 +2751,7 @@ interface SlopTexture {
 }
 const texturesIn = (page: Page): Promise<Record<string, SlopTexture>> =>
   page.evaluate(() => window.__slop!.textures());
-const WORLD_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile', 'mob-slime'];
+const WORLD_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile'];
 /** Every key the boot scene ever drew with its own pen: idle and run went with #97, the rest with #98. */
 const NEVER_BOOT_DRAWN_KEYS = [
   'avatar-idle-local',
@@ -2566,11 +2770,11 @@ it('the world and every hero body are drawn out of the committed atlas and nothi
   const textures = await poll(
     () => texturesIn(tab.page),
     (seen) => WORLD_KEYS.every((key) => seen[key]?.source === 'atlas'),
-    'the four world keys to be regions of the atlas',
+    'the three world keys to be regions of the atlas',
   );
   // drawn (CSS) size, not source size: a tileSprite repeats a frame rather than stretch it
   expect(textures['ground-cap']).toEqual({ source: 'atlas', w: 32, h: 12 });
-  for (const key of ['loam-tile', 'ladder-tile', 'mob-slime']) {
+  for (const key of WORLD_KEYS.filter((k) => k !== 'ground-cap')) {
     expect(textures[key], `${key} is not an atlas region at drawn size`).toEqual({
       source: 'atlas',
       w: 32,
@@ -2581,6 +2785,12 @@ it('the world and every hero body are drawn out of the committed atlas and nothi
   for (const key of HERO_FRAME_KEYS) {
     expect(textures[key]?.source, `${key} is not a region of the committed atlas`).toBe('atlas');
   }
+  // and so is every frame the mob walks on: it left the recipe sheet and came into the atlas with the hero
+  for (const key of setOf('mob:walk')) {
+    expect(textures[key]?.source, `${key} is not a region of the committed atlas`).toBe('atlas');
+  }
+  // the mob is worn in place off the atlas, so no texture of its own is cut out of it any more
+  expect(textures, 'the mob is a boot-drawn recipe texture again').not.toHaveProperty('mob-slime');
   // none of the six rectangles may come back on either identity, and no seventh ever
   for (const key of NEVER_BOOT_DRAWN_KEYS) {
     expect(textures, `${key} is boot-drawn again`).not.toHaveProperty(key);
