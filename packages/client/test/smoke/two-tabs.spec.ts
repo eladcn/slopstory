@@ -355,32 +355,65 @@ it('up on the ladder climbs at CLIMB_SPEED and stands the player on the high dec
 
   const t0 = Date.now();
   const ladderCenter = LADDER.x + LADDER.w / 2;
+  const id = (await state(tab.page)).id;
   const animsMidClimb: string[] = [];
-  const climbed = await driveUntil(
-    tab.page,
-    'stood on the high deck',
-    (s) => near(s.y, DECK_Y),
-    // run input still in flight can drift the avatar off the ladder; re-center while still holding up,
-    // because the server ignores moveX once the player is on a ladder
-    (s) => {
-      // the pose is server-authored on Player.anim, so a sample inside the climb proves the pose;
+  const framesMidClimb: SlopPose[] = [];
+  let firstMidClimbAt = 0;
+  let lastMidClimbAt = 0;
+  // the same drive driveUntil performs, widened only so the mid-climb sample can name the FRAME as
+  // well as the anim: one sample, in this case, per the item's ruling — there is no second climb case
+  const climbed = await poll(
+    async () => {
+      const sample = await wornIn(tab.page, id);
       // one climb step is ~2 px, so the margin keeps the landing frame (onGround already true, y
       // still a hair off the deck, which correctly reads idle) out of the window
-      if (s.y > DECK_Y + MID_CLIMB_MARGIN && s.y < GROUND_Y - MID_CLIMB_MARGIN)
-        animsMidClimb.push(s.anim);
-      const dx = ladderCenter - (s.serverX + PLAYER_W / 2);
-      const moveX = near(s.y, GROUND_Y) && Math.abs(dx) > 12 ? Math.sign(dx) : 0;
-      return [moveX, false, false, true];
+      if (
+        sample &&
+        sample.y > DECK_Y + MID_CLIMB_MARGIN &&
+        sample.y < GROUND_Y - MID_CLIMB_MARGIN
+      ) {
+        animsMidClimb.push(sample.anim);
+        framesMidClimb.push(sample.pose);
+        const now = Date.now();
+        if (firstMidClimbAt === 0) firstMidClimbAt = now;
+        lastMidClimbAt = now;
+      }
+      // run input still in flight can drift the avatar off the ladder; re-center while still holding up,
+      // because the server ignores moveX once the player is on a ladder
+      const dx = ladderCenter - ((sample?.serverX ?? ladderCenter - PLAYER_W / 2) + PLAYER_W / 2);
+      const moveX = near(sample?.y ?? 0, GROUND_Y) && Math.abs(dx) > 12 ? Math.sign(dx) : 0;
+      await hold(tab.page, [moveX, false, false, true]);
+      return sample;
     },
+    (s) => s !== undefined && near(s.y, DECK_Y),
+    'stood on the high deck',
+    120_000,
   );
   const climbMs = Date.now() - t0;
   await release(tab.page);
-  expect(near(climbed.y, DECK_Y)).toBe(true);
+  expect(climbed, 'the climb never reported a state at all').toBeDefined();
+  expect(near(climbed!.y, DECK_Y)).toBe(true);
   expect(climbMs).toBeGreaterThanOrEqual((LADDER.h / CLIMB_SPEED) * 1000 * 0.8);
   // a climber has onGround false, so without the climb pose playerAnim answers 'jump' and climbing is
   // indistinguishable from a fall — the pose must be visible in the other channel the game has: the wire
   expect(animsMidClimb.length).toBeGreaterThan(0);
   expect(animsMidClimb.every((a) => a === 'climb')).toBe(true);
+  // the same sample names the art: both frames of the atlas climb set, and a window long enough that
+  // one 160 ms frame cannot fake the pair
+  expectWears(framesMidClimb, 'climb', 'a climbing body');
+  expect(
+    [...new Set(framesMidClimb.map((p) => p.frame))].sort(),
+    'the climb set never showed both of its frames',
+  ).toEqual([...setOf('climb')].sort());
+  expect(
+    lastMidClimbAt - firstMidClimbAt,
+    `the mid-climb sample window is shorter than one full ${JSON.stringify(setOf('climb'))} cycle`,
+  ).toBeGreaterThan(cycleMsOf('climb'));
+  console.log(
+    `[ladder] server climb foot→deck took ${climbMs} ms for ${LADDER.h} px at CLIMB_SPEED=${CLIMB_SPEED}; ` +
+      `${framesMidClimb.length} mid-climb pose samples over ${lastMidClimbAt - firstMidClimbAt} ms ` +
+      `(one cycle ${cycleMsOf('climb')} ms): ${JSON.stringify([...new Set(framesMidClimb.map((p) => p.frame))])}`,
+  );
 }, 120_000);
 
 it('the slime lays a player flat on the idle art and the respawn stands them whole at spawn', async () => {
@@ -2370,66 +2403,6 @@ it('a jumping body wears the atlas jump set and steps it across the airtime', as
       `one cycle ${cycleMsOf('jump')} ms: ${JSON.stringify([...new Set(worn.map((p) => p.frame))])}`,
   );
 }, 90_000);
-
-it('a climbing body alternates both frames of the atlas climb set at their own ms', async () => {
-  const tab = await open('pose-climb', BASE_URL(dev.port));
-  await slopReady(tab.page);
-  const id = (await state(tab.page)).id;
-
-  await driveUntil(
-    tab.page,
-    'reached the ladder',
-    (s) =>
-      near(s.y, GROUND_Y) && Math.abs(s.serverX + PLAYER_W / 2 - (LADDER.x + LADDER.w / 2)) < 28,
-    () => [1, false, false, false],
-  );
-
-  const ladderCenter = LADDER.x + LADDER.w / 2;
-  const worn: SlopPose[] = [];
-  let firstMidClimbAt = 0;
-  let lastMidClimbAt = 0;
-  await poll(
-    async () => {
-      const sample = await wornIn(tab.page, id);
-      // the same mid-climb band the ladder case samples, so the landing frame never reads as a climb
-      if (
-        sample &&
-        sample.anim === 'climb' &&
-        sample.y > DECK_Y + MID_CLIMB_MARGIN &&
-        sample.y < GROUND_Y - MID_CLIMB_MARGIN
-      ) {
-        worn.push(sample.pose);
-        const now = Date.now();
-        if (firstMidClimbAt === 0) firstMidClimbAt = now;
-        lastMidClimbAt = now;
-      }
-      const serverX = sample?.serverX ?? ladderCenter - PLAYER_W / 2;
-      const dx = ladderCenter - (serverX + PLAYER_W / 2);
-      const moveX = near(sample?.y ?? 0, GROUND_Y) && Math.abs(dx) > 12 ? Math.sign(dx) : 0;
-      await hold(tab.page, [moveX, false, false, true]);
-      return sample;
-    },
-    (sample) => sample !== undefined && near(sample.y, DECK_Y),
-    'stood on the high deck',
-    60_000,
-  );
-  await release(tab.page);
-
-  expectWears(worn, 'climb', 'a climbing body');
-  // a cadence the manifest owns: both frames, held long enough that one 160 ms frame cannot fake the set
-  expect(
-    [...new Set(worn.map((p) => p.frame))].sort(),
-    'the climb set never showed both of its frames',
-  ).toEqual([...setOf('climb')].sort());
-  expect(
-    lastMidClimbAt - firstMidClimbAt,
-    `the mid-climb sample window is shorter than one full ${JSON.stringify(setOf('climb'))} cycle`,
-  ).toBeGreaterThan(cycleMsOf('climb'));
-  console.log(
-    `[pose] climb sampled ${worn.length} frames over ${lastMidClimbAt - firstMidClimbAt} ms ` +
-      `(one cycle ${cycleMsOf('climb')} ms): ${JSON.stringify([...new Set(worn.map((p) => p.frame))])}`,
-  );
-}, 120_000);
 
 it('an attacking body wears the atlas attack set through a swing', async () => {
   const tab = await open('pose-attack', BASE_URL(dev.port));
