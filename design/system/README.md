@@ -145,6 +145,59 @@ both with a reduced-motion substitution drawn in `design/combat/`: `.float` rise
 server tick and becomes a cream outline instead. Nothing in the system pulses, throbs or loops
 except the skeleton.
 
+### Drop shadow — DOM chrome, ruled (item #124)
+
+The era's drop shadow is the one piece of world furniture that is **not** an atlas frame, and
+that is a ruling, not an omission. The generator writes alpha as 0 or 255 only
+(`generate-assets.ts`, `fill()`), so a baked shadow can only ever be solid ink. Three paints were
+rendered side by side at the shipped 24 × 6 px over the two surfaces feet actually touch:
+
+| Paint | Day grass | Read |
+| --- | --- | --- |
+| `--shadow-color` (ink at `--shadow-alpha` .42) | 2.30:1 | a shadow — a wash the ground still shows through |
+| solid `--border-ink` | 7.39:1 | **a hole punched in the grass**, not a shadow |
+| 50% ink dither (what alpha-free baking can fake) | ~2.3:1 | checkerboard |
+
+So the shadow stays the compositor's job: an alpha over a surface the design does not own cannot
+be baked. `--shadow-color` therefore stays an `rgba(...)` the generator cannot read, and **no hex
+shadow token is added** — adding one would be a second source for a colour the sheet already owns.
+Instead the value is derived from one formula — `--shadow-alpha` 0.42 over `--border-ink` through
+`color-mix` — so the ink is never written twice and one number owns the wash. (The old literal
+repeated `--border-ink`'s own digits inside an `rgba()`, which is how it went unreadable by both
+`parseRootTokens` and the client's `tokenColor` in the first place.)
+
+**One formula, declared at every skin root.** That formula is written once, in the block
+`:root, [data-skin] { … }` — *not* on `:root` alone. A custom property's `var()` is substituted from
+the declaring element's own values, and it is the finished value descendants inherit; declared on
+`:root` only, the wash would be pinned to the day `#171029` forever and no skin could re-tint it.
+Declared at each skin root, the shadow follows the skin's ink: measured in a browser under
+`[data-skin="high-contrast"]`, all 17 `.shadow` boxes in `design/world/identity.html` compute
+`color(srgb 0 0 0 / 0.42)` — the skin's own black — where under `day` and `dusk` they compute the
+day ink, byte-identical renders. So the high-contrast skin, the one that re-declares `--border-ink`,
+is re-tinted for free, and a skin added later inherits the behaviour with no per-skin shadow line to
+forget. The visible delta is small either way — 2.30:1 against day grass, and the high-contrast
+ground is dark — so this is about the sheet telling the truth to the client task that builds on it.
+
+**Seat — the contract, corrected.** A caller passes the **feet line** as `bottom`, exactly as it
+passes the feet line to `tagSeat` for the name tag; the rule pushes the box down its own height so
+the ellipse's *top* edge is that line and the body's feet overlap its upper half. Before this the
+rule centred the box on the caller's line, so with feet at the ground surface the whole ellipse drew
+*above* the ground, against the sky. Measured exhaustively on the graded target's `sparse` state —
+every pixel of the 1280 × 704 stage compared before and after — exactly **73 pixels change**, and all 73
+lie inside the two ellipse boxes (rows 606–613, x 330–348 and 772–796): the standing player's and the
+mob's. Where the ellipse now sits those pixels read `#5D8B4F`, which is the composite arithmetic predicts
+(`#5D8A4F`) within rounding; before the fix the same pixels held the untouched tile colour and nothing was
+drawn there — the shadow was not faint, it was absent. Nothing outside the two ellipses moved, so the wash
+lands exactly where the ellipse is. (A same-row sample further along the ground is a different tile column
+and does not match: the ground is tile-variegated, so "the grass a metre away" is not a control — the
+whole-stage before/after pixel diff is.) One rule and one size cover both bodies: the hero's 24 × 48 sim box and the mob's share the
+`PLAYER_H` baseline, so no per-body shadow shapes exist.
+
+Two existing callers pass `calc(var(--space-4) - var(--border-1))` — a compensation written for the
+old seat — so in the character-creation well the ellipse now tops out 2 px (1 source px) below the
+boots inside a dark panel. That is a caller line, not a design change; it is noted on the item for
+the client task rather than fixed by editing a frozen mock.
+
 ## 5. HUD look
 
 Five elements, one language (full spec and states in `design/hud/README.md`):
