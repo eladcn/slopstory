@@ -39,6 +39,8 @@ interface DevtoolPose {
   texture: string;
   /** the frame the sprite wears: an atlas frame key for the hero body, the texture key for a boot-drawn pose */
   frame: string;
+  /** the sprite's own horizontal mirror — the ten hero frames are asymmetric, so this alone decides which way a body faces */
+  flipX: boolean;
   /** world y of the sprite's lowest drawn pixel — how a test checks the lying body still sits on the ground */
   bottom: number;
 }

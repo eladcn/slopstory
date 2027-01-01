@@ -290,6 +290,7 @@ export class GameScene extends Phaser.Scene {
             rotation: sprite.rotation,
             texture: sprite.texture.key,
             frame: sprite.frame.name,
+            flipX: sprite.flipX,
             bottom: sprite.getBounds().bottom,
           };
         },
