@@ -2653,6 +2653,8 @@ const soundIn = (page: Page): Promise<SlopSound> => page.evaluate(() => window._
 /** The engine's account and the column drawn from it, read in one breath so the two cannot disagree. */
 interface SoundAndColumn extends SlopSound {
   column: { tagName: string; className: string; role: string | null; text: string }[];
+  /** #107: the same children's live regions, read alongside them — the column's own shape is left alone. */
+  ariaLive: (string | null)[];
 }
 const soundAndColumnIn = (page: Page): Promise<SoundAndColumn> =>
   page.evaluate(() => ({
@@ -2663,9 +2665,12 @@ const soundAndColumnIn = (page: Page): Promise<SoundAndColumn> =>
       role: el.getAttribute('role'),
       text: el.textContent ?? '',
     })),
+    ariaLive: [...document.querySelector('.hud-sound')!.children].map((el) =>
+      el.getAttribute('aria-live'),
+    ),
   }));
 
-it('the map plays its own theme once with no gesture at all, and keeps its silence when its bytes are gone', async () => {
+it('the map plays its own theme once with no gesture at all, keeps its silence when its bytes are gone, and remembers a muted tab across a reload', async () => {
   const tab = await open('theme', BASE_URL(dev.port));
   await slopReady(tab.page);
 
@@ -2712,6 +2717,72 @@ it('the map plays its own theme once with no gesture at all, and keeps its silen
   expect(unmuted.muted).toBe(false);
   expect(unmuted.column).toHaveLength(0);
 
+  // #107: M is answered by the HUD before anything that moves a body, so the three reads either side of
+  // the press are the same read. Two identical samples first, so the body is provably still before the key.
+  let prev: SlopState | undefined;
+  const rest = await poll(
+    () => state(tab.page),
+    (s) => {
+      const still = prev !== undefined && s.x === prev.x && s.y === prev.y && s.anim === 'idle';
+      prev = s;
+      return still;
+    },
+    'the body to be at rest before M is pressed',
+  );
+  await tab.page.keyboard.press('KeyM');
+  expect(await state(tab.page)).toEqual(rest);
+  await tab.page.keyboard.press('KeyM');
+  await poll(
+    () => soundIn(tab.page),
+    (s) => !s.muted,
+    'the sound to be handed back after the body check',
+  );
+
+  // and the tab remembers that silence: the choice is in the tab's own storage, so a reload comes back
+  // silent and still says why — silent and wordless would be the bug this pair of reads answers.
+  await tab.page.keyboard.press('KeyM');
+  const mutedAgain = await poll(
+    () => soundAndColumnIn(tab.page),
+    (seen) => seen.muted && seen.column.length > 0,
+    'the mute to be taken again before the reload',
+  );
+  expect(mutedAgain.column).toEqual([
+    { tagName: 'SPAN', className: 'pill pill--neutral', role: 'status', text: 'Sound off' },
+  ]);
+  expect(mutedAgain.ariaLive).toEqual(['polite']);
+  expect(
+    await tab.page.evaluate(() => localStorage.getItem('slopstory.sound.muted')),
+    'the mute was never written to the tab',
+  ).toBe('true');
+
+  // the page keeps its own context, so its own localStorage rides the reload; guest entry does not, so
+  // the gate is walked again before __slop exists
+  await tab.page.reload({ waitUntil: 'domcontentloaded' });
+  await enterAsGuest(tab.page);
+  await slopReady(tab.page);
+  const remembered = await poll(
+    () => soundAndColumnIn(tab.page),
+    (seen) => seen.muted && seen.column.length > 0,
+    'the reloaded tab to come back silent and saying why',
+  );
+  expect(remembered.muted).toBe(true);
+  expect(remembered.playCount).toBe(0);
+  expect(remembered.theme).toBeUndefined();
+  expect(remembered.column).toEqual([
+    { tagName: 'SPAN', className: 'pill pill--neutral', role: 'status', text: 'Sound off' },
+  ]);
+  expect(remembered.ariaLive).toEqual(['polite']);
+
+  // every frame the world asks for that bed and every frame the remembered mute refuses it: no window in
+  // which a page the player muted reaches the manager or offers the browser's button instead
+  const watched = Date.now() + 1000;
+  while (Date.now() < watched) {
+    const seen = await soundAndColumnIn(tab.page);
+    if (seen.playCount !== 0 || seen.column.some((el) => el.tagName === 'BUTTON'))
+      expect.unreachable('a remembered silence played something or offered a button');
+    await wait(50);
+  }
+
   // the same world with only the theme's bytes held back: playable, silent, and no art dialog — that one
   // belongs to the atlas alone, and a missing bed must never raise it
   const starving = await open('no-theme', BASE_URL(dev.port), ABORTED_AUDIO, (request) =>
@@ -2744,7 +2815,7 @@ it('the map plays its own theme once with no gesture at all, and keeps its silen
   const silent = await soundIn(starving.page);
   expect(silent.playCount).toBe(0);
   expect(silent.theme).toBeUndefined();
-}, 90_000);
+}, 120_000);
 it('a fresh account walks the gate, names its character and enters the world through it', async () => {
   const base = BASE_URL(dev.port);
   // a handle and a character name no other case (or earlier run of this one) has ever claimed:

@@ -599,7 +599,15 @@ describe('game HUD', () => {
       'H',
     ]);
     const hintText = text(hint);
-    for (const copy of ['Run', 'Jump', 'Drop through', 'Climb ladder', 'Attack', 'Hide this']) {
+    for (const copy of [
+      'Run',
+      'Jump',
+      'Drop through',
+      'Climb ladder',
+      'Attack',
+      'Mute',
+      'Hide this',
+    ]) {
       expect(hintText).toContain(copy);
     }
     expect(text(root.querySelector('.hud-me .label'))).toBe('You');
@@ -1047,6 +1055,132 @@ describe('game HUD', () => {
       button.click();
       expect(mgr.plays).toHaveLength(1);
       expect(mgr.resumes).toBe(2);
+      hud.destroy();
+    });
+
+    // #107's accessibility half: the word is the whole answer to a key the player cannot hear, so the
+    // live region speaks it and the tab order never lands on it — the key is the control.
+    it('makes the muted word a statement a screen reader hears, never a control a keyboard lands on', () => {
+      const m = mount();
+      let taps = 0;
+      m.hud.setOnMute(() => taps++);
+      m.hud.setOnEnableSound(() => taps++);
+      m.hud.setSound('muted');
+
+      const word = column(m.root).querySelector('span')!;
+      expect(word.tagName).toBe('SPAN');
+      expect(word.getAttribute('aria-live')).toBe('polite');
+      expect(word.hasAttribute('tabindex')).toBe(false);
+      expect([...column(m.root).querySelectorAll('button,[tabindex]')]).toHaveLength(0);
+
+      // the pointer and the activation keys a control would answer: this word answers none of them
+      const mounted = [...column(m.root).children];
+      word.click();
+      for (const code of ['Enter', 'Space']) {
+        const event = new m.dom.window.KeyboardEvent('keydown', {
+          code,
+          bubbles: true,
+          cancelable: true,
+        });
+        expect(word.dispatchEvent(event)).toBe(true);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(taps).toBe(0);
+      expect([...column(m.root).children]).toEqual(mounted);
+      m.hud.destroy();
+    });
+
+    it("leaves the Enable sound button as the column's only focus stop", () => {
+      const { root, hud } = mount();
+      hud.setSound('blocked');
+
+      const stops = [...column(root).querySelectorAll('button,[tabindex]')];
+      expect(stops).toHaveLength(1);
+      const button = stops[0] as HTMLElement;
+      expect(button.tagName).toBe('BUTTON');
+      expect(root.ownerDocument.activeElement).not.toBe(button);
+      button.focus();
+      expect(root.ownerDocument.activeElement).toBe(button);
+      // one silence at a time: while the button is the stop to reach, no word is spoken beside it
+      expect(column(root).querySelector('[role="status"]')).toBeNull();
+      hud.destroy();
+    });
+
+    it('hides only the hint under H, and the muted word survives the key that hid it', () => {
+      const m = mount();
+      m.hud.setSound('muted');
+      const word = column(m.root).querySelector('span')!;
+      const hint = m.root.querySelector<HTMLElement>('.hud-controls')!;
+      expect(hint.hidden).toBe(false);
+
+      key(m, 'KeyH');
+      expect(hint.hidden).toBe(true);
+      expect(column(m.root).contains(word)).toBe(true);
+      expect(text(word)).toBe('Sound off');
+      expect(word.className).toBe('pill pill--neutral');
+      expect(word.getAttribute('role')).toBe('status');
+      expect(word.getAttribute('aria-live')).toBe('polite');
+
+      key(m, 'KeyH');
+      expect(hint.hidden).toBe(false);
+      expect(column(m.root).contains(word)).toBe(true);
+      expect(text(word)).toBe('Sound off');
+      m.hud.destroy();
+    });
+
+    it("makes the M Mute row the J Attack row's own shape, not a word bolted onto the hint", () => {
+      const { root, hud } = mount();
+      const rows = [...root.querySelectorAll<HTMLElement>('.controls-list li')];
+
+      const shapeOf = (copy: string, letter: string): void => {
+        const row = rows.find((li) => text(li).includes(copy))!;
+        expect(row.tagName).toBe('LI');
+        expect(row.closest('.controls-list')).not.toBeNull();
+        expect([...row.querySelectorAll('.kbd')].map(text)).toEqual([letter]);
+        expect(text(row).replace(/\s+/g, ' ').trim()).toBe(`${letter} ${copy}`);
+      };
+      shapeOf('Attack', 'J');
+      shapeOf('Mute', 'M');
+      // the neighbour it was cut from: the mute row sits straight after the attack row
+      expect(rows.indexOf(rows.find((li) => text(li).includes('Mute'))!)).toBe(
+        rows.indexOf(rows.find((li) => text(li).includes('Attack'))!) + 1,
+      );
+      hud.destroy();
+    });
+
+    // the column's anchor rule lives in hud.ts's own injected <style>, not in tokens.css, so the gap is
+    // read off the mounted document — the sheet a real page actually carries.
+    it("hangs the column under the pill with the design's --space-2 gap, read off the HUD's mounted <style>", () => {
+      const { root, hud } = mount();
+      const kids = [...root.querySelector('.hud-right')!.children];
+      expect(kids.indexOf(column(root))).toBe(1);
+      expect(kids[0]!.classList.contains('pill')).toBe(true);
+
+      const sheet = root.ownerDocument.querySelector('style')?.textContent ?? '';
+      const rule = /\.hud-right\s*\{[^}]*\}/.exec(sheet)?.[0] ?? '';
+      expect(rule).toContain('gap: var(--space-2)');
+      expect(rule).not.toMatch(/#[0-9a-fA-F]{3,8}/);
+      expect(rule).not.toContain('0x');
+      hud.destroy();
+    });
+
+    it('says the same two words in the high-contrast skin, which changes ink and not kind', () => {
+      const { root, hud } = mount();
+      hud.setSkin('high-contrast');
+      expect(root.getAttribute('data-skin')).toBe('high-contrast');
+
+      hud.setSound('muted');
+      const word = column(root).querySelector('span')!;
+      expect(text(word)).toBe('Sound off');
+      expect(word.className).toBe('pill pill--neutral');
+      expect(word.getAttribute('role')).toBe('status');
+      expect(word.getAttribute('aria-live')).toBe('polite');
+
+      hud.setSound('blocked');
+      const button = column(root).querySelector('button')!;
+      expect(button.tagName).toBe('BUTTON');
+      expect(text(button)).toBe('Enable sound');
+      expect(root.getAttribute('data-skin')).toBe('high-contrast');
       hud.destroy();
     });
 
