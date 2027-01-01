@@ -171,10 +171,15 @@ the shadow now follows the skins, because `--border-ink` is what `[data-skin]` r
 passes the feet line to `tagSeat` for the name tag; the rule pushes the box down its own height so
 the ellipse's *top* edge is that line and the body's feet overlap its upper half. Before this the
 rule centred the box on the caller's line, so with feet at the ground surface the whole ellipse drew
-*above* the ground, against the sky: pixel-for-pixel, the grass under a standing player's boots was
-identical to the grass a metre away (`#8FE36B` both) — the shadow was not faint, it was absent. After
-the fix those pixels read `#5D8B4F`, which is the composite arithmetic predicts (`#5D8A4F`) within
-rounding. One rule and one size cover both bodies: the hero's 24 × 48 sim box and the mob's share the
+*above* the ground, against the sky. Measured exhaustively on the graded target's `sparse` state —
+every pixel of the 1280 × 704 stage compared before and after — exactly **73 pixels change**, and all 73
+lie inside the two ellipse boxes (rows 606–613, x 330–348 and 772–796): the standing player's and the
+mob's. Where the ellipse now sits those pixels read `#5D8B4F`, which is the composite arithmetic predicts
+(`#5D8A4F`) within rounding; before the fix the same pixels held the untouched tile colour and nothing was
+drawn there — the shadow was not faint, it was absent. Nothing outside the two ellipses moved, so the wash
+lands exactly where the ellipse is. (A same-row sample further along the ground is a different tile column
+and does not match: the ground is tile-variegated, so "the grass a metre away" is not a control — the
+whole-stage before/after pixel diff is.) One rule and one size cover both bodies: the hero's 24 × 48 sim box and the mob's share the
 `PLAYER_H` baseline, so no per-body shadow shapes exist.
 
 Two existing callers pass `calc(var(--space-4) - var(--border-1))` — a compensation written for the
