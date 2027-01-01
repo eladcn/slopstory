@@ -294,6 +294,11 @@ canvas,
   outline: var(--border-1) solid var(--border-ink);
 }
 
+/* the kicked tab's world is a picture, not a game — the same value the mock's world-mini wears */
+.stage--frozen {
+  filter: saturate(.35) brightness(.8);
+}
+
 /* ---- focus: double ring. The cyan alone fails against sky, so ink sits under it
  * and the ring is always >= 3:1 against whatever it lands on (WCAG 1.4.11). ---- */
 :focus-visible {

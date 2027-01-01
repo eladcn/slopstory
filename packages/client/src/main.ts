@@ -7,12 +7,15 @@ import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
 import { mountGate, type EnterMode } from './gate';
 import { enterAccount, mountCharacterCreation, type CharacterCreation } from './character';
+import { mountKicked, type Kicked, type KickedSelf } from './kicked';
 import { createAudio, setAudioEngine, storedMute, storeMute, type SoundManagerLike } from './audio';
 
 const root = document.getElementById('app')!;
 
 let gate = mountGate(root, enter);
 let creation: CharacterCreation | undefined;
+let game: Phaser.Game | undefined;
+let kicked: Kicked | undefined;
 // One door only: taken the moment the world starts or the Create screen goes up, so a click landing
 // while the account probe is still in flight cannot take a second door over the first. `Not me — go
 // back` hands it back, because that player is standing at the gate again with nothing started.
@@ -51,6 +54,35 @@ function createCharacter(): void {
   });
 }
 
+/**
+ * The ONE branch (design #79): a seat the wire said was kicked gets the dialog over its frozen
+ * stage; every other leave was long ago answered by the hud's pill path and stays untouched.
+ */
+function announceKicked(self: KickedSelf): void {
+  kicked = mountKicked(root, {
+    ...self,
+    onPlayHere: () => void claimBack(self),
+  });
+}
+
+// The dialog's button is the route's only caller: claim the account back for this browser, then
+// re-enter through the one door. A refusal leaves the dialog standing with a pressable button.
+async function claimBack(self: KickedSelf): Promise<void> {
+  let claimed = false;
+  try {
+    claimed = (await fetch('/auth/claim', { method: 'POST' })).ok;
+  } catch {
+    claimed = false; // no answer is no claim: the dialog comes back rather than a dead screen
+  }
+  kicked?.unmount();
+  if (!claimed) {
+    announceKicked(self);
+    return;
+  }
+  game?.destroy(true); // the one game first leaves the stage, then the one door opens it again
+  enterWorld();
+}
+
 /** What the three managers Phaser may hand out really answer at runtime; the union's types name them unevenly. */
 interface SoundSurface {
   play(key: string, config: { loop?: boolean }): unknown;
@@ -85,7 +117,7 @@ function soundManager(game: Phaser.Game): SoundManagerLike {
 
 // Which door was chosen changes nothing yet — a guest and an account both join the same room.
 function startGame(): void {
-  const game = new Phaser.Game({
+  game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'app',
     backgroundColor: token('--world-sky'),
@@ -97,7 +129,7 @@ function startGame(): void {
       width: VIEWPORT_W,
       height: VIEWPORT_H,
     },
-    scene: [BootScene, GameScene],
+    scene: [BootScene, new GameScene(announceKicked)],
   });
 
   // Phaser 4.3 has no sound section in its game config at all, so the master volume is written to the manager

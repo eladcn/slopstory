@@ -3204,6 +3204,80 @@ it('a fresh account walks the gate, names its character and enters the world thr
   ).not.toBe('Name your character');
 }, 120_000);
 
+it('the kicked tab says why in one dialog and takes the world back with one click', async () => {
+  const base = BASE_URL(dev.port);
+  const stamp = Date.now().toString(36);
+  const handle = `k82${stamp}`; // no case or earlier run of this one has ever held it
+  const tokenA = await sessionToken(base, handle);
+  const a = await openSignedIn('kick-A', base, handle, tokenA);
+  await slopReady(a.page);
+  const aStart = (await state(a.page)).serverX;
+
+  // the account signing in a second time is what retires A: this sign-in IS the kick
+  const tokenB = await sessionToken(base, handle);
+  const b = await openSignedIn('kick-B', base, handle, tokenB);
+  await slopReady(b.page);
+
+  // A reads its own kick off the wire before the grace closes its socket (poll is far inside KICK_GRACE_MS)
+  await poll(
+    () => a.page.evaluate(() => window.__slop!.self()?.kicked),
+    (kicked) => kicked === true,
+    'tab A to read its own kick flag',
+  );
+
+  // the dialog is up on its own, with the exact title, the frozen stage and the hurt body in place
+  const scene = await poll(
+    () =>
+      a.page.evaluate(() => {
+        const dialog = [
+          ...document.querySelectorAll<HTMLElement>('[role="alertdialog"][aria-modal="true"]'),
+        ].find(
+          (d) => d.querySelector('.dialog__title')?.textContent === 'Signed in somewhere else',
+        );
+        if (!dialog) return null;
+        return {
+          pressed: document.activeElement?.textContent ?? '',
+          frozen: !!document.querySelector('.stage--frozen'),
+          hurt: !!document.querySelector('.sprite.sprite-hero--hurt_0'),
+        };
+      }),
+    (seen) => seen !== null,
+    'the kicked dialog to open',
+  );
+  expect(scene).toEqual({ pressed: 'Play here instead', frozen: true, hurt: true });
+
+  // one press: the button claims the account back for this tab and the world opens again
+  const pressed = await poll(
+    () =>
+      a.page.evaluate(() => {
+        const button = [
+          ...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+        ].find((x) => x.textContent === 'Play here instead');
+        if (!button) return false;
+        button.click();
+        return true;
+      }),
+    (clicked) => clicked,
+    'the dialog button to be pressed',
+  );
+  expect(pressed).toBe(true);
+
+  // tab A plays again — the re-entered world answers its keys
+  await driveUntil(
+    a.page,
+    'tab A to play again',
+    (s) => s.serverX > aStart + 40,
+    () => [1, false, false, false],
+  );
+
+  // the tab that took the account away now holds the retired seat itself
+  await poll(
+    () => b.page.evaluate(() => window.__slop!.self()?.kicked),
+    (kicked) => kicked === true,
+    'tab B to read its own kick flag',
+  );
+}, 120_000);
+
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);
 });
