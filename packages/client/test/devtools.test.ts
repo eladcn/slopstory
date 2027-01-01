@@ -32,7 +32,9 @@ interface Slop {
   self(): SelfNumbers | undefined;
   pose(
     id: string,
-  ): { rotation: number; texture: string; frame: string; bottom: number } | undefined;
+  ):
+    | { rotation: number; texture: string; frame: string; flipX: boolean; bottom: number }
+    | undefined;
   sound(): DevtoolSound;
 }
 
@@ -116,7 +118,7 @@ describe('__slop.pose', () => {
     // the flat pose is the idle set's first atlas frame on its side, worn off the committed atlas
     const pose = (id: string) =>
       id === 'seat-1'
-        ? { rotation: Math.PI / 2, texture: 'world', frame: 'idle_0', bottom: 640 }
+        ? { rotation: Math.PI / 2, texture: 'world', frame: 'idle_0', flipX: false, bottom: 640 }
         : undefined;
     const slop = install(
       {
@@ -135,6 +137,7 @@ describe('__slop.pose', () => {
       rotation: Math.PI / 2,
       texture: 'world',
       frame: 'idle_0',
+      flipX: false,
       bottom: 640,
     });
     expect(slop.pose('nobody')).toBeUndefined();

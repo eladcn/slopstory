@@ -248,6 +248,99 @@ it('two tabs sync: A running right agrees between serverX and B lerped render wi
   expect(pairs.every(([sx, bx]) => Math.abs(sx - bx) <= 60)).toBe(true);
 }, 120_000);
 
+it('the tab that does not own a running body reports it mirrored the way it runs', async () => {
+  const a = await open('mirror-A', BASE_URL(dev.port));
+  const b = await open('mirror-B', BASE_URL(dev.port));
+  await slopReady(a.page);
+  await slopReady(b.page);
+
+  const aid = await a.page.evaluate(() => window.__slop!.state().id);
+  await poll(
+    () => b.page.evaluate(() => window.__slop!.peers()),
+    (peers) => peers.includes(aid),
+    `B sees peer ${aid}`,
+  );
+
+  // the spawn sits inside the slime's 900..1500 patrol, so the body is walked clear of it first (the
+  // attack case's 1600) and both legs are sampled on that clear stretch: a mirror sample is never a touch
+  await driveUntil(
+    a.page,
+    'walked clear of the mob patrol',
+    (s) => s.serverX > 1600,
+    () => [1, false, false, false],
+  );
+  await release(a.page);
+  await wait(POSE_SETTLE_MS); // the standing facing has to settle before a run's flip means anything
+
+  /**
+   * Hold A's key and sample A's body from B — the tab that does NOT own it — while A really travels.
+   * The wire carries the facing a few frames behind the key, so sampling starts once B reports the turn;
+   * the travel is measured off A's own serverX, so a body that never moved cannot hold a facing either.
+   */
+  const mirrorWhileWalking = async (mx: 1 | -1) => {
+    const from = (await state(a.page)).serverX;
+    const flips: boolean[] = [];
+    const textures: string[] = [];
+    const mirrored = mx < 0; // the mirror the sprite has to wear going this way
+    await hold(a.page, [mx, false, false, false]);
+    await poll(
+      () => b.page.evaluate((id: string) => window.__slop!.pose(id), aid),
+      (p) => p !== undefined && p.flipX === mirrored,
+      `B to mirror the body (${mirrored}) while A walks ${mx > 0 ? 'right' : 'left'}`,
+      20_000,
+    );
+    const travel = await poll(
+      async () => {
+        const [s, pose] = await Promise.all([
+          state(a.page),
+          b.page.evaluate((id: string) => window.__slop!.pose(id), aid),
+        ]);
+        if (pose) {
+          flips.push(pose.flipX);
+          textures.push(pose.texture);
+        }
+        return Math.abs(s.serverX - from);
+      },
+      (px) => px >= 160 && flips.length >= 6,
+      `B to sample the body running ${mx > 0 ? 'right' : 'left'}`,
+      30_000,
+    );
+    await release(a.page);
+    return { flips, textures, travel };
+  };
+
+  const right = await mirrorWhileWalking(1);
+  const left = await mirrorWhileWalking(-1);
+  await release(a.page);
+
+  // the floors are what keep an empty sample list from passing vacuously
+  expect(right.flips.length, 'too few rightward samples read off B').toBeGreaterThanOrEqual(6);
+  expect(left.flips.length, 'too few leftward samples read off B').toBeGreaterThanOrEqual(6);
+  // each leg's own travel: a body that never moved would trivially hold one facing
+  expect(right.travel, 'A never travelled right').toBeGreaterThanOrEqual(160);
+  expect(left.travel, 'A never travelled left').toBeGreaterThanOrEqual(160);
+  // the asymmetric frames are the atlas's, so the mirror is what turns the body, not the art swapped
+  expect([...new Set(right.textures)], 'a rightward sample is not off the committed atlas').toEqual(
+    ['world'],
+  );
+  expect([...new Set(left.textures)], 'a leftward sample is not off the committed atlas').toEqual([
+    'world',
+  ]);
+  expect(
+    right.flips.every((flip) => flip === false),
+    `a body running right read mirrored: ${JSON.stringify(right.flips)}`,
+  ).toBe(true);
+  expect(
+    left.flips.every((flip) => flip === true),
+    `a body running left read unmirrored: ${JSON.stringify(left.flips)}`,
+  ).toBe(true);
+  console.log(
+    `[pose] remote mirror read off the non-owning tab: ${right.flips.length} samples running right ` +
+      `all flipX=false, ${left.flips.length} running left all flipX=true (travelled ` +
+      `${right.travel.toFixed(0)} px right, ${left.travel.toFixed(0)} px left)`,
+  );
+}, 120_000);
+
 it('holding right takes the avatar to the world edge and the clamp keeps it there', async () => {
   const tab = await open('edge', BASE_URL(dev.port));
   await slopReady(tab.page);
@@ -2307,6 +2400,7 @@ interface SlopPose {
   rotation: number;
   texture: string;
   frame: string;
+  flipX: boolean;
   bottom: number;
 }
 /**
