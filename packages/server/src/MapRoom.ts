@@ -9,6 +9,7 @@ import {
   TICK_MS,
   TICK_STATS_WINDOW,
   AUTOSAVE_MS,
+  KICK_GRACE_MS,
   applyExp,
   applyTouch,
   baseMaxHp,
@@ -32,9 +33,17 @@ import {
 } from '@slopstory/shared';
 import { MapState, Monster, MoveInputSchema, Player, TickStats } from './state';
 import { identityFromCookie } from './auth/routes';
+import { unwatchAccount, watchAccount, type SignInNotice } from './auth/sessions';
 import { loadCharacter, saveCharacter, type SaveSnapshot } from './saves';
 
 const NO_INPUT: MoveInput = { moveX: 0, jump: false, up: false, down: false, attack: false };
+
+// the knob is read server-side: constants.ts is bundled into the client, where `process` does not exist
+const kickGraceMs = (): number => {
+  const raw = process.env.KICK_GRACE_MS;
+  const n = raw === undefined ? KICK_GRACE_MS : Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : KICK_GRACE_MS;
+};
 
 /** The sim → wire copy, field by field like the players' copy in `tick`. */
 function writeMonster(entry: Monster, m: MonsterSim): void {
@@ -58,6 +67,9 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
 
   // sessionId → the account whose row it writes; a guest holds no key here, so it writes nothing
   private accounts = new Map<string, number>();
+  // a kicked seat loses its `accounts` key, so what to unsubscribe is kept beside it, not looked up later
+  private kickNotices = new Map<string, { accountId: number; notice: SignInNotice }>();
+  private kicked = new Set<string>();
   // the tick's own clock (performance.now), so autosave shares the simulation's time and its timer
   private saveDue = new Map<string, number>();
 
@@ -96,11 +108,11 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     _client: Client,
     _options: unknown,
     context: AuthContext,
-  ): { handle: string; name: string; look: string; accountId: number } {
+  ): { handle: string; name: string; look: string; accountId: number; generation: number } {
     try {
       return identityFromCookie(context.headers.get('cookie'));
     } catch {
-      return { handle: '', name: '', look: '', accountId: 0 };
+      return { handle: '', name: '', look: '', accountId: 0, generation: 0 };
     }
   }
 
@@ -113,8 +125,10 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
       name?: string;
       look?: string;
       accountId?: number;
+      generation?: number;
     };
     const accountId = identity.accountId ?? 0;
+    const generation = identity.generation ?? 0;
     // a standing row seats the body where it was last left, in THIS room: the row's channel is what a
     // save wrote and a room never relocates a player across channels. loadCharacter already refused
     // anything it could not place, so there is nothing to clamp here; no row — or a guest — is spawn.
@@ -173,7 +187,31 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     if (accountId) {
       this.accounts.set(client.sessionId, accountId);
       this.saveDue.set(client.sessionId, performance.now() + AUTOSAVE_MS);
+      // the callback closes over the join's own generation, so the comparison needs no lookup
+      const notice: SignInNotice = (active) => {
+        if (active === generation) return;
+        this.kick(client.sessionId);
+      };
+      watchAccount(accountId, notice);
+      this.kickNotices.set(client.sessionId, { accountId, notice });
     }
+  }
+
+  /** One seat's session just died: stop it, write it once, then let its tab go. */
+  private kick(sessionId: string): void {
+    if (this.kicked.has(sessionId)) return; // one kick per seat, however many sign-ins arrive
+    this.kicked.add(sessionId);
+    const player = this.state.players.get(sessionId);
+    if (player) player.kicked = true; // the one write of the flag, published while the socket is up
+    try {
+      this.writeSave(sessionId); // …but once, here, with the room's own numbers, while the seat is keyed
+    } catch (err) {
+      console.error(`[saves] kick save for account ${this.accounts.get(sessionId)} failed`, err);
+    }
+    this.accounts.delete(sessionId); // the autosave pass and onLeave both write nothing from here on
+    // the eviction is the client's own leave: this transport has no per-socket disconnect, and leave()
+    // is what runs onLeave — which is why the save above had to happen here
+    this.clock.setTimeout(() => this.clients.get(sessionId)?.leave(), kickGraceMs());
   }
 
   onLeave(client: Client): void {
@@ -187,10 +225,14 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
         err,
       );
     }
+    const seated = this.kickNotices.get(client.sessionId);
+    if (seated) unwatchAccount(seated.accountId, seated.notice);
     this.sims.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
     this.accounts.delete(client.sessionId);
     this.saveDue.delete(client.sessionId);
+    this.kickNotices.delete(client.sessionId);
+    this.kicked.delete(client.sessionId);
   }
 
   /** The row's numbers, read off the server-owned sim and wire entry — never off a client frame. */
@@ -221,6 +263,9 @@ export class MapRoom extends Room<{ state: MapState; input: MoveInputSchema }> {
     const now = started; // one clock per tick: the hurt and respawn stamps are compared against it
 
     for (const [sessionId, sim] of this.sims) {
+      // a kicked seat is a statue: the frame is dropped before it is consumed, so the numbers cannot move
+      if (this.kicked.has(sessionId)) continue;
+
       // one input per step; the idle frame stops a frozen tab, bufferMaxSize bounds a flood
       const frame = this.inputs.get(sessionId)?.next({ idle: NO_INPUT });
 

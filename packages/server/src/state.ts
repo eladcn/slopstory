@@ -28,6 +28,8 @@ export const Player = schema(
     kind: t.string(),
     // one of LOOKS, the server falling back to the first when a hand-edited row names none
     look: t.string(),
+    // server-written like `handle`: true the instant this seat's session is retired, before its socket goes
+    kicked: t.boolean(),
     // server-owned: no client path writes these, the HUD only prints what arrives
     hp: t.number(),
     maxHp: t.number(),

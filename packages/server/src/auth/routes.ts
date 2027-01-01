@@ -13,6 +13,7 @@ import {
   validatePassword,
 } from '@slopstory/shared';
 import { passwordHash, passwordVerify } from './passwords';
+import { notifySignIn } from './sessions';
 import { statements, type SessionRow } from './store';
 import { characterSummary, saveCharacter } from '../saves';
 import { allow } from './throttle';
@@ -38,17 +39,19 @@ function parseCookies(header: string | null | undefined): Record<string, string>
 
 /**
  * The ONE cookie-to-account read: the handle the pill wears, the character the world calls them by,
- * and the account id the saved numbers are keyed on. A guest, a stale cookie and an account without
- * a character row all answer the empty quadruple — `accountId` 0 — so nobody is refused for a cookie
- * problem and no caller resolves a cookie a second way.
+ * the account id the saved numbers are keyed on, and the generation that token was cut at — what a
+ * room compares against to learn its seat has been signed out behind its back. A guest, a stale
+ * cookie and an account without a character row all answer the empty quintuple — `accountId` 0, so
+ * nobody is refused for a cookie problem and no caller resolves a cookie a second way.
  */
 export function identityFromCookie(header: string | null | undefined): {
   handle: string;
   name: string;
   look: string;
   accountId: number;
+  generation: number;
 } {
-  const empty = { handle: '', name: '', look: '', accountId: 0 };
+  const empty = { handle: '', name: '', look: '', accountId: 0, generation: 0 };
   const session = accountOfCookie(header);
   if (!session) return empty;
   const character = statements().characterByAccount.get(session.account_id);
@@ -57,6 +60,7 @@ export function identityFromCookie(header: string | null | undefined): {
     name: character?.name ?? '',
     look: character?.look ?? '',
     accountId: session.account_id,
+    generation: session.generation,
   };
 }
 
@@ -78,6 +82,8 @@ function mint(accountId: number): string {
   const token = crypto.randomBytes(TOKEN_BYTES).toString('hex');
   const generation = statements().bumpGeneration.get(accountId)?.generation ?? 1;
   statements().insertSession.run(tokenHash(token), accountId, Date.now(), generation);
+  // the room holding a tab of this account is the one that has to stop it; the route cannot see sockets
+  notifySignIn(accountId, generation);
   return token;
 }
 
