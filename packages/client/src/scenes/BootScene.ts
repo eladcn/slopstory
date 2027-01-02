@@ -8,7 +8,7 @@ export const WORLD_ATLAS = 'world';
 const ATLAS_RECIPE_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile'] as const;
 
 /** The event stings, in the theme's own shape: the key is the file, and no scene names a file. */
-export const SFX_FILES = { hit: 'hit.wav', kill: 'kill.wav' } as const;
+export const SFX_FILES = { hit: 'hit.wav', kill: 'kill.wav', levelup: 'levelup.wav' } as const;
 export type SfxEvent = keyof typeof SFX_FILES;
 
 export class BootScene extends Phaser.Scene {
