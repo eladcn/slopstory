@@ -131,17 +131,6 @@ function parseRootTokens(tokensCss: string): Map<string, string> {
   return tokens;
 }
 
-/** A `--foo: 12px` declaration in the same `:root` block the colours come from. */
-function rootPx(tokensCss: string, token: string): number {
-  const rootBlock = /:root\s*\{([^}]*)\}/.exec(tokensCss)?.[1];
-  const px =
-    rootBlock === undefined
-      ? undefined
-      : new RegExp(`${token}:\\s*([\\d.]+)px`).exec(rootBlock)?.[1];
-  if (px === undefined) throw new Error(`tokens.css :root has no ${token} in px`);
-  return Number(px);
-}
-
 function gradientsOf(body: string, where: string): Gradient[] {
   const gradients: Gradient[] = [];
   for (const match of body.matchAll(GRADIENT)) {
@@ -355,16 +344,13 @@ function rasterise(
 }
 
 /**
- * The four keys GameScene asks for by texture key. BootScene drew them with `Graphics` until now, so
+ * The three keys GameScene asks for by texture key. BootScene drew them with `Graphics` until now, so
  * every rect is one of its `fillRect`/`strokeRect` calls transcribed verbatim at DRAWN (CSS) size: a
- * tileSprite repeats a frame smaller than its box rather than stretching it, and the mob's height feeds
- * GameScene's seat maths. They are generator-owned recipes — not `frames.json` frames, not Layers — so
- * `deriveCodeMap` is never asked about their colours, which still all come from `:root` tokens.
+ * tileSprite repeats a frame smaller than its box rather than stretching it. They are generator-owned
+ * recipes — not `frames.json` frames, not Layers — so `deriveCodeMap` is never asked about their
+ * colours, which still all come from `:root` tokens.
  */
-function worldRecipes(tokensCss: string, tokens: Map<string, string>): Cell[] {
-  const outline = rootPx(tokensCss, '--avatar-outline');
-  const mobW = rootPx(tokensCss, '--mob-w');
-  const mobH = rootPx(tokensCss, '--mob-h');
+function worldRecipes(tokens: Map<string, string>): Cell[] {
   // BootScene's own rail width and rung pitch, transcribed, not read off the design's .ladder block.
   const rail = 4;
   const rungPitch = 12;
@@ -413,27 +399,6 @@ function worldRecipes(tokensCss: string, tokens: Map<string, string>): Cell[] {
         { x: 0, y: 0, w: TILE, h: rail, token: '--world-ladder-rung' },
         { x: 0, y: rungPitch, w: TILE, h: rail, token: '--world-ladder-rung' },
         { x: 0, y: rungPitch * 2, w: TILE, h: rail, token: '--world-ladder-rung' },
-      ],
-    },
-    {
-      key: 'mob-slime',
-      width: mobW,
-      height: mobH,
-      rects: [
-        { x: 0, y: 0, w: mobW, h: mobH, token: '--mob-body' },
-        { x: outline, y: mobH - 8, w: mobW - outline * 2, h: 4, token: '--mob-body-dark' },
-        { x: 6, y: mobH - 4, w: 6, h: 2, token: '--mob-body-dark' },
-        { x: mobW - 12, y: mobH - 4, w: 6, h: 2, token: '--mob-body-dark' },
-        { x: 6, y: 4, w: 4, h: 4, token: '--mob-accent' },
-        { x: 14, y: 4, w: 4, h: 4, token: '--mob-accent' },
-        { x: 22, y: 4, w: 4, h: 4, token: '--mob-accent' },
-        { x: 6, y: 10, w: 4, h: 8, token: '--mob-eye' },
-        { x: mobW - 10, y: 10, w: 4, h: 8, token: '--mob-eye' },
-        // strokeRect(outline/2, outline/2, mobW-outline, mobH-outline) at lineStyle width outline
-        ink(0, 0, mobW, outline),
-        ink(0, mobH - outline, mobW, outline),
-        ink(0, 0, outline, mobH),
-        ink(mobW - outline, 0, outline, mobH),
       ],
     },
   ];
@@ -505,10 +470,7 @@ export function bake(outDir: string): void {
   const codeMap = deriveCodeMap(frames, spritesBytes.toString('utf8'));
   const tokens = parseRootTokens(tokensBytes.toString('utf8'));
 
-  const cells = [
-    ...rasterise(frames, codeMap, tokens),
-    ...worldRecipes(tokensBytes.toString('utf8'), tokens),
-  ];
+  const cells = [...rasterise(frames, codeMap, tokens), ...worldRecipes(tokens)];
   if (new Set(cells.map((cell) => cell.key)).size !== cells.length) {
     throw new Error('two atlas cells share a key');
   }
@@ -528,7 +490,8 @@ export function bake(outDir: string): void {
   };
   // The art contract the client reads at runtime: which frames make each set (IN the order they are
   // authored — order IS cadence, and the atlas's own key order is alphabetical), how long each frame
-  // is worn, and how big the hero frames draw. Vite serves no design/ file, so this is their home.
+  // is worn, and how big each body's source-pixel frames draw. Vite serves no design/ file, so this
+  // is their home.
   const sets: Record<string, string[]> = {};
   const frameMs: Record<string, number> = {};
   for (const [setKey, list] of sortedEntries(frames.frames)) {
@@ -548,6 +511,10 @@ export function bake(outDir: string): void {
     heroScale: {
       w: frames.heroCanvas.cssW / frames.heroCanvas.srcW,
       h: frames.heroCanvas.cssH / frames.heroCanvas.srcH,
+    },
+    mobScale: {
+      w: frames.mobCanvas.cssW / frames.mobCanvas.srcW,
+      h: frames.mobCanvas.cssH / frames.mobCanvas.srcH,
     },
   };
 

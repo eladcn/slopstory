@@ -5,7 +5,7 @@ import { reportArtFailure } from '../hud';
 /** The one committed atlas; the world's tiles and the mob are frames of it. */
 export const WORLD_ATLAS = 'world';
 /** GameScene asks for these by texture key, so each becomes a texture of its own off the atlas. */
-const ATLAS_RECIPE_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile', 'mob-slime'] as const;
+const ATLAS_RECIPE_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile'] as const;
 
 export class BootScene extends Phaser.Scene {
   private artFailed = false;

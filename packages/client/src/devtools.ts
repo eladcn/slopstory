@@ -39,12 +39,23 @@ interface SelfNumbers extends PeerNumbers {
 interface DevtoolPose {
   rotation: number;
   texture: string;
-  /** the frame the sprite wears: an atlas frame key for the hero body, the texture key for a boot-drawn pose */
+  /** the frame the sprite wears: an atlas frame key for a body worn in place, the texture key for a boot-drawn pose */
   frame: string;
   /** the sprite's own horizontal mirror — the ten hero frames are asymmetric, so this alone decides which way a body faces */
   flipX: boolean;
   /** world y of the sprite's lowest drawn pixel — how a test checks the lying body still sits on the ground */
   bottom: number;
+  /** the sprite's own scales: a source-pixel frame has no drawn size of its own, so the scale IS the size on screen */
+  scaleX: number;
+  scaleY: number;
+}
+
+/** A mob body: what any pose reports, plus the seating — the art's centre over the box it is drawn on. */
+export interface DevtoolMobPose extends DevtoolPose {
+  /** world x of the sprite itself, which is where the art's centre sits */
+  x: number;
+  /** world x of the 24x48 box as the render buffer has it — the art is centred on this, never on its left */
+  boxX: number;
 }
 
 /** Where one texture's bytes come from: a region of the committed atlas, or a canvas drawn at boot. */
@@ -77,6 +88,7 @@ declare global {
       account: () => { handle: string };
       monsters: () => DevtoolMonster[];
       pose: (id: string) => DevtoolPose | undefined;
+      mobPose: (id: string) => DevtoolMobPose | undefined;
       tags: () => string[];
       textures: () => Record<string, DevtoolTexture>;
       sound: () => DevtoolSound;
@@ -96,6 +108,7 @@ export function installDevtools(
   readTextures: () => Record<string, DevtoolTexture>,
   readSound: () => DevtoolSound,
   readChannels: () => ChannelSnapshot | undefined,
+  readMobPose?: (id: string) => DevtoolMobPose | undefined,
 ): void {
   window.__slop = {
     // drawn local position + the server's raw x, so prediction and authority are comparable from the console
@@ -113,6 +126,8 @@ export function installDevtools(
     remote: (id) => prediction.renderPos(id),
     // what the local sprite really wears and how it lies — how the smoke test reads the flat pose
     pose: readPose,
+    // the same reading for a server-owned body: the mob is not predicted, so only the scene knows its sprite
+    mobPose: readMobPose ?? (() => undefined),
     // the server's own progression numbers for this seat; undefined until the first patch carries them
     self: () => {
       // the wire carries anim, not dead: the anim is the one death signal the schema allows

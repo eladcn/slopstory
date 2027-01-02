@@ -14,7 +14,7 @@ import Phaser from 'phaser';
 import atlasManifest from '../../public/assets/atlas-manifest.json';
 import { audioEngine, loopPoints, type AudioEngine } from '../audio';
 import { mountChannelList, type ChannelList } from '../channels';
-import { heroFrame, heroSet } from '../heroFrames';
+import { frameAt, heroSet, mobSet } from '../heroFrames';
 import { createHud, type Hud, type MobBar, syncSound, wireRoom, wireSound } from '../hud';
 import { type KickedPose, type KickedSelf } from '../kicked';
 import { kindWord, tagIdentity, tagLook, tagSeat, type TagLook } from '../nametag';
@@ -58,12 +58,14 @@ interface Avatar {
 /**
  * The part of the committed art contract a body is drawn from. `sets` carries each set's frames in
  * the order they were AUTHORED — order is cadence, and the atlas's own key order is alphabetical —
- * `frameMs` how long each is worn, and `heroScale` the size the source-pixel frames draw at.
+ * `frameMs` how long each is worn, and the two scales what a source-pixel frame draws at: the hero's
+ * and the mob's canvases are sized apart, so one number would stretch one of them.
  */
-interface HeroArt {
+interface AtlasArt {
   sets: Record<string, string[]>;
   frameMs: Record<string, number>;
   heroScale: { w: number; h: number };
+  mobScale: { w: number; h: number };
 }
 
 /** The first join answers with the list for one refusal only: the room's own cap, said in its own words. */
@@ -87,7 +89,7 @@ export class GameScene extends Phaser.Scene {
   private unwire?: () => void;
   private frozen = false;
   private tagLooks!: { local: TagLook; remote: TagLook };
-  private heroArt!: HeroArt;
+  private heroArt!: AtlasArt;
   private mobLift!: number;
   /** Last hp seen on the wire per mob: a decrease from here is the only confirmed hit the client gets. */
   private lastMobHp = new Map<string, number>();
@@ -116,6 +118,7 @@ export class GameScene extends Phaser.Scene {
       sets: atlasManifest.sets,
       frameMs: atlasManifest.frameMs,
       heroScale: atlasManifest.heroScale,
+      mobScale: atlasManifest.mobScale,
     };
     this.mobLift = Number.parseInt(token('--space-1'), 10); // the bar sits one token above the drawn art
     // ladders under platforms, so a platform cap hides the rung that meets it
@@ -315,6 +318,8 @@ export class GameScene extends Phaser.Scene {
             frame: sprite.frame.name,
             flipX: sprite.flipX,
             bottom: sprite.getBounds().bottom,
+            scaleX: sprite.scaleX,
+            scaleY: sprite.scaleY,
           };
         },
         // the read goes to the display list rather than `sprites`, so a tag the sweep drops is still seen
@@ -334,16 +339,35 @@ export class GameScene extends Phaser.Scene {
           };
         },
         () => this.channels?.snapshot(),
+        (id) => {
+          const sprite = this.mobSprites.get(id);
+          const mob = room.state?.monsters?.get(id);
+          if (!sprite || !mob) return undefined;
+          return {
+            rotation: sprite.rotation,
+            texture: sprite.texture.key,
+            frame: sprite.frame.name,
+            flipX: sprite.flipX,
+            bottom: sprite.getBounds().bottom,
+            scaleX: sprite.scaleX,
+            scaleY: sprite.scaleY,
+            x: sprite.x,
+            boxX: (prediction.renderMonsterPos(id) ?? mob).x,
+          };
+        },
       );
     }
   }
 
-  /** The atlas frame this anim's body wears at `tick` — the manifest alone names the frames and their ms. */
-  private heroFrameName(anim: string, tick: number): string {
-    const set = heroSet(anim);
+  /** The atlas frame this set wears at `tick` — the manifest alone names the frames and their ms. */
+  private frameNameOf(set: string, tick: number): string {
     const frames = this.heroArt.sets[set];
     if (frames === undefined) throw new Error(`GameScene: the manifest ships no ${set} set`);
-    return heroFrame(set, tick, frames, this.heroArt.frameMs);
+    return frameAt(set, tick, frames, this.heroArt.frameMs);
+  }
+
+  private heroFrameName(anim: string, tick: number): string {
+    return this.frameNameOf(heroSet(anim), tick);
   }
 
   /** Phaser calls this when the scene goes down; the two gesture arms are the scene's own listeners to drop. */
@@ -565,22 +589,25 @@ export class GameScene extends Phaser.Scene {
     prediction.monsters()?.forEach((mob: NetMonster, id: string) => {
       liveMobs.add(id);
       const pos = prediction.renderMonsterPos(id) ?? mob;
+      // ponytail: one performance.now() clocks every body, so a mob is in phase with the hero; hash it into the tick per id when a mob ever needs its own cadence
+      const frame = this.frameNameOf(mobSet(mob.anim), performance.now());
       let sprite = this.mobSprites.get(id);
       if (!sprite) {
-        sprite = this.add.sprite(pos.x, pos.y, 'mob-slime');
+        sprite = this.add.sprite(pos.x, pos.y, WORLD_ATLAS, frame);
         this.mobSprites.set(id, sprite);
       }
-      sprite.setTexture('mob-slime');
-      sprite.setScale(mob.facing, 1); // facing flips the art; the y scale stays 1 so height is the texture's
+      sprite.setTexture(WORLD_ATLAS, frame);
+      // facing flips the art and the frame is source-size, so the drawn art — and every seat read off it — is the scale times the frame
+      sprite.setScale(mob.facing * this.heroArt.mobScale.w, this.heroArt.mobScale.h);
       // design/system/tokens.css: the art overhangs the 24x48 sim box each side with its FEET on the
       // box baseline, so the centre sits half an art-height above the box's bottom edge
-      sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H - sprite.height / 2);
+      sprite.setPosition(pos.x + PLAYER_W / 2, pos.y + PLAYER_H - sprite.displayHeight / 2);
 
       // maxHp has no source for a kind the client does not author, so that mob wears no furniture at all
       const kind = MONSTER_KINDS[kindOfMonsterId(id)];
       if (!kind) return;
       // the bar, the chip and the float all sit on tagSeat's seat: the one derivation for "above a body"
-      const artTop = sprite.y - sprite.height / 2;
+      const artTop = sprite.y - sprite.displayHeight / 2;
       const seat = tagSeat(kind.name, pos.x, artTop, this.mobLift);
       bars.push({ id, hp: mob.hp, maxHp: kind.hp, worldX: seat.x, worldY: seat.y });
       // an hp DECREASE on the wire is the only server-confirmed damage signal there is: first sight of a
@@ -600,7 +627,7 @@ export class GameScene extends Phaser.Scene {
         const seat = tagSeat(
           dead.name,
           sprite.x - PLAYER_W / 2,
-          sprite.y - sprite.height / 2,
+          sprite.y - sprite.displayHeight / 2,
           this.mobLift,
         );
         this.hud.spawnFloat('exp', `+${dead.exp} EXP`, seat.x, seat.y, scrollX);
