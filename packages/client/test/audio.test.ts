@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createAudio,
   loopPoints,
@@ -13,6 +13,10 @@ import {
   type LoopPoints,
 } from '../src/audio';
 import { readAiff, wav } from '../tools/remint-aiff';
+import { deathStingFor } from '../src/scenes/GameScene';
+
+// the rule lives on the scene module, which pulls Phaser in with it; the rule itself touches no engine
+vi.mock('phaser', () => ({ default: { Scene: class {} } }));
 import { FakeManager, FakeStorage } from './sound-fakes';
 
 const LOOP: LoopPoints = { startSec: 100, fadeSec: 0.4 };
@@ -340,6 +344,8 @@ describe("the engine's sting memory", () => {
 const STINGS = [
   { file: 'hit.wav', size: 282_668, sha1: 'd3705d7235ed120df303f963e68b1e611990c8ea' },
   { file: 'kill.wav', size: 450_604, sha1: '7247e3b31001de65531361ddbd9ac74c149a8878' },
+  { file: 'death.wav', size: 294_956, sha1: '23c474732895f111e982cba05541eaf9aa58bb88' },
+  { file: 'respawn.wav', size: 454_700, sha1: '10e16f70526ace394fe9fce00a98fcb336f1da75' },
 ] as const;
 
 interface Wav {
@@ -559,4 +565,25 @@ describe('the re-mint tool', () => {
       0, 0, 32_767, -32_768, 1, -1, 0, -1, -2, 1,
     ]);
   });
+});
+
+// ---------------------------------------------------------------------------
+// The two edges of one flag. The scene keeps the rule; these are the states a driven smoke leg cannot
+// reach on its own — chiefly a fresh attach whose first patch is already flat, which is a death the tab
+// already heard and must not ring again.
+// ---------------------------------------------------------------------------
+
+describe("which life sting the wire's `dead` word owes", () => {
+  for (const [wasDead, dead, owed, why] of [
+    [false, true, 'death', 'the touch that laid the body flat'],
+    [true, false, 'respawn', 'the body standing at spawn again'],
+    [true, true, undefined, 'another frame of the same flat body'],
+    [false, false, undefined, 'an ordinary standing frame'],
+    [undefined, true, undefined, 'a fresh attach whose first patch is still flat'],
+    [undefined, false, undefined, 'a fresh attach of a standing body'],
+  ] as const) {
+    it(`${why ?? 'nothing'} rings ${owed ?? 'nothing'}`, () => {
+      expect(deathStingFor(wasDead, dead)).toBe(owed);
+    });
+  }
 });

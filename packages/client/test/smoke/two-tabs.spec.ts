@@ -42,6 +42,8 @@ import { loopPoints } from '../../src/audio';
 import { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../../server/test/helpers/server';
+import { characterSummary, saveCharacter } from '../../../server/src/saves';
+import { statements } from '../../../server/src/auth/store';
 import { launchBrowser, openPage, poll, type SmokePage } from './browser';
 import { type ChannelSnapshot } from '../../src/channels';
 
@@ -3728,6 +3730,358 @@ it('the kicked tab says why in one dialog and takes the world back with one clic
     'tab B to read its own kick flag',
   );
 }, 120_000);
+
+// ---------------------------------------------------------------------------
+// #128: dying and standing up again each have a sting of their own. The two keys are read out of the
+// engine's own account (`__slop.sound().sfx`), always as a COUNT — a sting asked for on every frame reads
+// hundreds — and every drive is this tab's own keyboard. A body that only loses hp rings nothing, a tab
+// that re-joins into a death it did not see rings nothing, and a muted tab rings nothing while the flat
+// body and the hp it is told in keep happening.
+// ---------------------------------------------------------------------------
+
+/** The row the re-joining seat comes back from is the server's file, so this process names the same one
+ * the child it boots reads: set before the first `getStore()`, which is also before any server starts. */
+process.env.DB_PATH = path.join(repoRoot, '.data/slop.db');
+
+/** The slime this tab dies to has to be on the wire first — an earlier case is what puts it off it. */
+const slimeOnWire = (page: Page): Promise<unknown> =>
+  poll(
+    () => monstersIn(page),
+    (mobs) => mobs.length > 0,
+    'a slime on the wire to be touched by',
+    RESPAWN_WAIT_MS,
+  );
+
+/**
+ * The file's own death driver: this tab's keyboard walks it into the slime until the WIRE says `dead` —
+ * the same word `__slop.self().dead` is derived from — and keeps the keys held through it, so a corpse
+ * that obeyed the keyboard but not the server would show up here. `jump` hops the whole approach; `watch`
+ * sees every pre-death sample. Answers the moment the death was seen.
+ */
+async function walkIntoTheSlime(
+  page: Page,
+  opts: { jump?: boolean; watch?: (s: SlopState) => void } = {},
+): Promise<number> {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    if (Date.now() > deadline) expect.unreachable('the slime never killed this body');
+    if ((await page.evaluate(() => window.__slop!.self()))?.dead) {
+      // the keys go with the death: a held one would have the body walking off spawn the frame it stands
+      await release(page);
+      return Date.now();
+    }
+    const [s, mobs] = await Promise.all([state(page), monstersIn(page)]);
+    opts.watch?.(s);
+    const dx = (mobs[0]?.x ?? 0) - s.serverX;
+    await hold(page, [Math.abs(dx) < 16 ? 0 : dx > 0 ? 1 : -1, opts.jump ?? false, false, false]);
+    await wait(50);
+  }
+}
+
+/** The respawn on the server's own clock: whole, and standing on the spawn seat it was put at. */
+async function standUpAtSpawn(page: Page, wholeAtSpawn = true): Promise<SlopState> {
+  // wholeAtSpawn is criterion 3's full heal, demanded of a tab that was present for the stand. The re-join
+  // leg passes false: its page opens after the server has healed the row, and the slime's patrol
+  // (900..1500) crosses the spawn seat (1008), so a touch can land before that page ever reads the body —
+  // the stand is unobservable there, and #111's own case already tests whole-at-spawn.
+  await poll(
+    () => page.evaluate(() => window.__slop!.self()),
+    (me) => me !== undefined && !me.dead && (wholeAtSpawn ? me.hp === me.maxHp : me.hp > 0),
+    wholeAtSpawn ? 'the body to stand up whole' : 'the body to stand up',
+    RESPAWN_MS + 5_000,
+  );
+  return poll(
+    () => state(page),
+    (s) => Math.abs(s.serverX - MAIN_WORLD.spawn.x) < PLAYER_W && s.y === GROUND_Y,
+    'the standing body back on the spawn seat',
+    RESPAWN_MS + 5_000,
+  );
+}
+
+/** Exactly one death sting in the dying tab's account, and the standing-up's key absent from that moment. */
+async function expectOneDeathSting(page: Page): Promise<void> {
+  const heard = await poll(
+    () => soundIn(page),
+    (s) => countSting(s.sfx, 'death') >= 1,
+    'the death sting to be handed to the tab that died',
+  );
+  expect(countSting(heard.sfx, 'death'), `one death sting (${JSON.stringify(heard.sfx)})`).toBe(1);
+  expect(
+    countSting(heard.sfx, 'respawn'),
+    `the standing-up's key rang at the death (${JSON.stringify(heard.sfx)})`,
+  ).toBe(0);
+}
+
+/** Exactly one respawn sting when the body stands, and the dying key adding nothing to that moment. */
+async function expectOneRespawnSting(page: Page): Promise<void> {
+  const heard = await poll(
+    () => soundIn(page),
+    (s) => countSting(s.sfx, 'respawn') >= 1,
+    'the respawn sting to be handed when the body stands',
+  );
+  expect(countSting(heard.sfx, 'respawn'), `one respawn sting (${JSON.stringify(heard.sfx)})`).toBe(
+    1,
+  );
+  expect(
+    countSting(heard.sfx, 'death'),
+    `the dying key rang again as the body stood (${JSON.stringify(heard.sfx)})`,
+  ).toBe(1);
+}
+
+/** The strip's own hp sentence — the information a muted tab is still owed. */
+const hpWords = (page: Page): Promise<{ label: string; value: string }> =>
+  page.evaluate(() => ({
+    label: document.querySelector('.status__row--hp .status__label')?.textContent ?? '',
+    value: document.querySelector('.status__row--hp .meter__value')?.textContent ?? '',
+  }));
+
+/**
+ * The room's own headcount, read from the server rather than from a tab (a probe tab would be a seat of
+ * its own): a join seats a body at spawn + 40 px per occupant, so a spawn-seat read waits for the room
+ * the closed tab left behind to be reaped.
+ */
+async function seatsOn(base: string, channel: number): Promise<number> {
+  const rows = (await (await fetch(`${base}/channels`)).json()) as Array<{
+    channel: number;
+    players: number;
+  }>;
+  return rows.find((row) => row.channel === channel)?.players ?? 0;
+}
+
+it('the touch that kills hands the dying tab one death sting, and the respawn at spawn one respawn sting', async () => {
+  const tab = await open('death-pair', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  await slimeOnWire(tab.page);
+
+  await walkIntoTheSlime(tab.page);
+  await expectOneDeathSting(tab.page);
+
+  // the whole flat window, sampled: the death is one edge, so the count the body leaves behind is still one
+  const flatCounts: number[] = [];
+  const flatUntil = Date.now() + Math.max(600, RESPAWN_MS - 400);
+  while (Date.now() < flatUntil) {
+    flatCounts.push(countSting((await soundIn(tab.page)).sfx, 'death'));
+    await wait(50);
+  }
+  expect(flatCounts.length, 'the flat body was never sampled').toBeGreaterThan(3);
+  expect(
+    flatCounts.every((n) => n === 1),
+    `the death rang on the flat frames rather than once (${JSON.stringify(flatCounts)})`,
+  ).toBe(true);
+
+  // and the standing-up is the other edge: one respawn sting, on a body proven to be at spawn
+  const atSpawn = await standUpAtSpawn(tab.page);
+  await expectOneRespawnSting(tab.page);
+  expect(
+    Math.abs(atSpawn.serverX - MAIN_WORLD.spawn.x),
+    'the respawn sting was not the standing-at-spawn moment',
+  ).toBeLessThan(PLAYER_W);
+  expect(atSpawn.y, 'the respawn sting was not the standing-at-spawn moment').toBe(GROUND_Y);
+}, 300_000);
+
+it('a death taken with the body off the ground rings death once and respawn once on the respawn clock', async () => {
+  const tab = await open('death-airborne', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  await slimeOnWire(tab.page);
+
+  const wornAnims: string[] = [];
+  let offGroundSamples = 0;
+  await walkIntoTheSlime(tab.page, {
+    jump: true,
+    watch: (s) => {
+      wornAnims.push(s.anim);
+      if (s.y < GROUND_Y) offGroundSamples++;
+    },
+  });
+  // the approach was made hopping: the body is off the ground on the way into the touch, and the keys
+  // stayed held through it, so this is not the standing death driven a second time
+  expect(wornAnims, 'the body never jumped on the way in').toContain('jump');
+  expect(offGroundSamples, 'the body never left the ground on the way in').toBeGreaterThan(0);
+
+  await expectOneDeathSting(tab.page);
+  const atSpawn = await standUpAtSpawn(tab.page);
+  await expectOneRespawnSting(tab.page);
+  // the same server clock put it back where the other death put its body
+  expect(Math.abs(atSpawn.serverX - MAIN_WORLD.spawn.x)).toBeLessThan(PLAYER_W);
+  expect(atSpawn.y).toBe(GROUND_Y);
+}, 300_000);
+
+it('a touch the body survives takes hp and rings neither the death nor the respawn sting', async () => {
+  const tab = await open('touch-silent', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  await slimeOnWire(tab.page);
+
+  // in: the first touch the wire reports ends the approach, so the body is never left in contact to die
+  const deadline = Date.now() + 60_000;
+  let touched: { hp: number; maxHp: number; dead: boolean } | undefined;
+  for (;;) {
+    if (Date.now() > deadline) expect.unreachable('the slime never touched this body');
+    const me = await tab.page.evaluate(() => window.__slop!.self());
+    if (me && (me.hp < me.maxHp || me.dead)) {
+      touched = me;
+      break;
+    }
+    const [s, mobs] = await Promise.all([state(tab.page), monstersIn(tab.page)]);
+    const dx = (mobs[0]?.x ?? 0) - s.serverX;
+    await hold(tab.page, [Math.abs(dx) < 24 ? 0 : dx > 0 ? 1 : -1, false, false, false]);
+    await wait(40);
+  }
+  expect(touched!.dead, 'the touch killed the body on a leg about the one it survives').toBe(false);
+  expect(
+    touched!.hp,
+    'the body was never touched, so its silence would prove nothing',
+  ).toBeLessThan(touched!.maxHp);
+
+  // out: the whole invuln beat the touch just bought, run away from the slime, still alive
+  const stillAlive: boolean[] = [];
+  const fleeUntil = Date.now() + HURT_INVULN_MS + 600;
+  while (Date.now() < fleeUntil) {
+    const me = await tab.page.evaluate(() => window.__slop!.self());
+    if (me) stillAlive.push(me.dead);
+    const [s, mobs] = await Promise.all([state(tab.page), monstersIn(tab.page)]);
+    const dx = (mobs[0]?.x ?? s.serverX) - s.serverX;
+    await hold(tab.page, [dx > 0 ? -1 : 1, false, false, false]);
+    await wait(50);
+  }
+  await release(tab.page);
+  expect(stillAlive.length, 'the body was never sampled while it fled').toBeGreaterThan(3);
+  expect(
+    stillAlive.every((down) => !down),
+    'the body died on a leg about the touch it survives',
+  ).toBe(true);
+
+  const silent = await soundIn(tab.page);
+  expect(
+    countSting(silent.sfx, 'death'),
+    `a surviving touch rang the death sting (${JSON.stringify(silent.sfx)})`,
+  ).toBe(0);
+  expect(
+    countSting(silent.sfx, 'respawn'),
+    `a surviving touch rang the respawn sting (${JSON.stringify(silent.sfx)})`,
+  ).toBe(0);
+}, 180_000);
+
+it('a tab that dies with its row written and comes back whole at spawn is handed neither sting', async () => {
+  const base = BASE_URL(dev.port);
+  // a handle no other case, and no earlier run of this one, has ever claimed: the DB file outlives the run
+  const handle = `r128${Date.now().toString(36)}`;
+  const token = await sessionToken(base, handle);
+  const tab = await openSignedIn('death-rejoin', base, handle, token);
+  await slopReady(tab.page);
+  await slimeOnWire(tab.page);
+
+  const diedAt = await walkIntoTheSlime(tab.page);
+  const me = (await tab.page.evaluate(() => window.__slop!.self()))!;
+  const account = statements().accountByHandle.get(handle);
+  expect(account, `no account row for ${handle}`).toBeDefined();
+  // the save a closing tab leaves behind, taken while the wire still reads dead: the row is what the next
+  // seat is seated from, so it is written at spawn and on the map the join will refuse nothing for
+  saveCharacter(account!.id, {
+    level: me.level,
+    hp: 0,
+    maxHp: me.maxHp,
+    exp: me.exp,
+    map: MAIN_WORLD.name,
+    channel: HOME,
+    x: MAIN_WORLD.spawn.x,
+    y: MAIN_WORLD.spawn.y,
+  });
+  expect(characterSummary(account!.id)?.hp, 'the row does not read a body that died').toBe(0);
+
+  // the tab goes inside the flat window, so it never sees its own body stand up
+  expect(Date.now() - diedAt, 'the tab outlived the flat window').toBeLessThan(RESPAWN_MS);
+  await tab.page.close();
+  // its seat has to be off the roster before the next join, or that join is seated beside it rather than on spawn
+  await poll(
+    () => seatsOn(base, HOME),
+    (seats) => seats === 0,
+    'the dead seat to be reaped',
+    REAP_WAIT_MS,
+  );
+
+  const back = await openSignedIn('death-rejoin-again', base, handle, token);
+  await slopReady(back.page);
+  const atSpawn = await standUpAtSpawn(back.page, false);
+  expect(Math.abs(atSpawn.serverX - MAIN_WORLD.spawn.x)).toBeLessThan(PLAYER_W);
+  expect(atSpawn.y).toBe(GROUND_Y);
+
+  // #111's behaviour, and nothing handed to the sound manager with it: the seat woke up mid-world, it did
+  // not die and stand, so `attachRoom`'s cleared tracker has no edge to ring
+  await wait(500); // every chance for a phantom sting to be asked for
+  const heard = await soundIn(back.page);
+  expect(
+    countSting(heard.sfx, 'death'),
+    `a re-join into a death rang the death sting (${JSON.stringify(heard.sfx)})`,
+  ).toBe(0);
+  expect(
+    countSting(heard.sfx, 'respawn'),
+    `a re-join standing at spawn rang the respawn sting (${JSON.stringify(heard.sfx)})`,
+  ).toBe(0);
+}, 300_000);
+
+it('a muted tab dies and stands again in silence, and keeps the flat body and the hp it is told in', async () => {
+  const tab = await open('death-muted', BASE_URL(dev.port));
+  await slopReady(tab.page);
+  const id = (await state(tab.page)).id;
+  await slimeOnWire(tab.page);
+
+  await press(tab.page, 'KeyM');
+  const muted = await poll(
+    () => soundIn(tab.page),
+    (s) => s.muted,
+    'the tab to mute itself before it dies',
+  );
+  const playsBefore = muted.playCount;
+
+  await walkIntoTheSlime(tab.page);
+
+  // the death is still said, only never by sound: the body is flat on the atlas's own idle frame and the
+  // strip reads the hp the death took
+  const flat = await poll(
+    () => tab.page.evaluate((pid: string) => window.__slop!.pose(pid), id),
+    (pose) => pose !== undefined && Math.abs(pose.rotation) > 1,
+    'the muted body to be laid flat',
+  );
+  expect(flat!.texture).toBe('world');
+  expect(flat!.frame).toBe('idle_0');
+  const down = await poll(
+    () => hpWords(tab.page),
+    (words) => words.label === 'HP · LOW',
+    'the strip to say the death in words',
+  );
+  expect(down.value, `the flat body still wears its hp (${JSON.stringify(down)})`).toMatch(
+    /^0 \/ \d+$/,
+  );
+
+  // nothing reached the manager on the way: neither key, and not one play more than the mute left
+  const silent = await soundIn(tab.page);
+  expect(
+    countSting(silent.sfx, 'death'),
+    `a muted death rang the death sting (${JSON.stringify(silent.sfx)})`,
+  ).toBe(0);
+  expect(
+    countSting(silent.sfx, 'respawn'),
+    `a muted death rang the respawn sting (${JSON.stringify(silent.sfx)})`,
+  ).toBe(0);
+  expect(silent.playCount, 'a muted death reached the sound manager').toBe(playsBefore);
+
+  const atSpawn = await standUpAtSpawn(tab.page);
+  expect(Math.abs(atSpawn.serverX - MAIN_WORLD.spawn.x)).toBeLessThan(PLAYER_W);
+  expect(atSpawn.y).toBe(GROUND_Y);
+  const standing = await poll(
+    () => tab.page.evaluate((pid: string) => window.__slop!.pose(pid), id),
+    (pose) => pose !== undefined && pose.rotation === 0,
+    'the muted body to stand again',
+  );
+  expect(standing!.texture).toBe('world');
+  expect((await hpWords(tab.page)).value, 'the standing body never got its hp back').toMatch(
+    /^\d+ \/ \d+$/,
+  );
+  const after = await soundIn(tab.page);
+  expect(countSting(after.sfx, 'death'), 'a muted respawn rang the death sting').toBe(0);
+  expect(countSting(after.sfx, 'respawn'), 'a muted respawn rang the respawn sting').toBe(0);
+  expect(after.playCount, 'a muted respawn reached the sound manager').toBe(playsBefore);
+}, 300_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);

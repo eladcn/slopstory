@@ -68,9 +68,22 @@ interface AtlasArt {
   mobScale: { w: number; h: number };
 }
 
-/** The two events the world stings for: the names are BootScene's load table's own keys, never a file. */
+/** The events the world stings for: the names are BootScene's load table's own keys, never a file. */
 const HIT: SfxEvent = 'hit';
 const KILL: SfxEvent = 'kill';
+const DEATH: SfxEvent = 'death';
+const RESPAWN: SfxEvent = 'respawn';
+
+/**
+ * The two stings a life owes are edges of the wire's own `dead` word for this seat, and an edge needs a
+ * KNOWN prior state: `undefined` is a fresh attach (a channel switch or a reconnect inside the respawn
+ * clock can hand back a body that is still flat), which is neither a death this tab heard nor a stand-up.
+ */
+export function deathStingFor(wasDead: boolean | undefined, dead: boolean): SfxEvent | undefined {
+  if (dead && wasDead === false) return DEATH;
+  if (!dead && wasDead === true) return RESPAWN;
+  return undefined;
+}
 
 /** The first join answers with the list for one refusal only: the room's own cap, said in its own words. */
 export function firstJoinFailure(error: unknown): 'channels' | 'disconnected' {
@@ -101,6 +114,8 @@ export class GameScene extends Phaser.Scene {
   private engaged?: { id: string; at: number };
   /** The last progression numbers seen for this seat: a rise from here is the server's award arriving. */
   private lastSelf?: { level: number; exp: number; maxHp: number };
+  /** The last `dead` the wire carried for this seat: only its two edges sting, so a re-join starts clean. */
+  private lastDead?: boolean;
   // the last frame the world still called ours, kept for the dialog that arrives after it goes quiet
   private lastKnown?: { name: string; map: string; channel: number };
   private kickedSeen = false;
@@ -236,6 +251,7 @@ export class GameScene extends Phaser.Scene {
     this.lastMobHp.clear();
     this.engaged = undefined;
     this.lastSelf = undefined;
+    this.lastDead = undefined;
     this.lastKnown = undefined;
     this.kickedSeen = false;
 
@@ -566,6 +582,11 @@ export class GameScene extends Phaser.Scene {
           map: MAIN_WORLD.name,
           channel: (room.state as { channel?: number } | undefined)?.channel ?? 1,
         };
+        // the wire's own word, not the `anim` above: a local anim is prediction-derived and never reads dead
+        const dead = player.anim === 'dead';
+        const sting = deathStingFor(this.lastDead, dead);
+        if (sting) this.audio?.playSfx(sting);
+        this.lastDead = dead;
       }
     });
 
