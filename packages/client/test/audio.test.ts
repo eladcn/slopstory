@@ -12,6 +12,7 @@ import {
   storeMute,
   type LoopPoints,
 } from '../src/audio';
+import { readAiff, wav } from '../tools/remint-aiff';
 import { FakeManager, FakeStorage } from './sound-fakes';
 
 const LOOP: LoopPoints = { startSec: 100, fadeSec: 0.4 };
@@ -337,8 +338,8 @@ describe("the engine's sting memory", () => {
 
 /** One committed sting: the file, the bytes the item recorded for it, and their digest. */
 const STINGS = [
-  { file: 'hit.wav', size: 274_476, sha1: 'e59692869d20cfaae29aa5c71c292d769868dbf8' },
-  { file: 'kill.wav', size: 294_956, sha1: '4a6baefb1c14dfe6aa37b213abda6b591046de61' },
+  { file: 'hit.wav', size: 282_668, sha1: 'd3705d7235ed120df303f963e68b1e611990c8ea' },
+  { file: 'kill.wav', size: 450_604, sha1: '7247e3b31001de65531361ddbd9ac74c149a8878' },
 ] as const;
 
 interface Wav {
@@ -346,15 +347,18 @@ interface Wav {
   channels: number;
   sampleRate: number;
   bits: number;
-  dataBytes: number;
   dataEnd: number;
-  /** one int16 per sample, both channels counted, which is how the decay is measured */
-  samples: number;
-  durationSec: number;
   min: number;
   max: number;
-  firstQuarterMean: number;
-  lastQuarterMean: number;
+  /**
+   * The cue, not the file: every pack original pads silence after its cue (0.72–2.26 s of it), so what is
+   * heard is the span between the first and last sample above 1% of the file's own peak, and a whole-file
+   * measure grades the padding. `spanSec` divides by channels because the samples are interleaved.
+   */
+  spanSec: number;
+  /** mean |sample| over the first and last eighth of that span — a sting leaves, a bed does not */
+  spanHeadMean: number;
+  spanTailMean: number;
 }
 
 /** The canonical PCM WAV header, walked chunk by chunk — no library, the way the Ogg length is read. */
@@ -393,24 +397,30 @@ function readWav(bytes: Buffer): Wav {
   const samples = dataBytes / (bits / 8);
   let min = 0;
   let max = 0;
+  let peak = 0;
   for (let i = 0; i < samples; i++) {
     const v = sample(i);
     if (v < min) min = v;
     if (v > max) max = v;
+    if (Math.abs(v) > peak) peak = Math.abs(v);
   }
+  const quiet = peak / 100; // the floor below which a sample is the padding rather than the cue
+  let first = 0;
+  let last = samples - 1;
+  while (first < samples && Math.abs(sample(first)) <= quiet) first++;
+  while (last > first && Math.abs(sample(last)) <= quiet) last--;
+  const eighth = Math.max(1, Math.floor((last - first + 1) / 8));
   return {
     format,
     channels,
     sampleRate,
     bits,
-    dataBytes,
     dataEnd: dataAt + dataBytes,
-    samples,
-    durationSec: samples / channels / sampleRate,
     min,
     max,
-    firstQuarterMean: mean(0, samples / 4),
-    lastQuarterMean: mean((samples * 3) / 4, samples),
+    spanSec: (last - first) / channels / sampleRate,
+    spanHeadMean: mean(first, first + eighth),
+    spanTailMean: mean(last - eighth + 1, last + 1),
   };
 }
 
@@ -443,12 +453,12 @@ describe('the committed stings', () => {
       // silence and a flat bed are both failures: the samples have to move, and the tail has to leave
       expect(wav.min, `${sting.file} never goes below the centre line`).toBeLessThan(0);
       expect(wav.max, `${sting.file} never goes above the centre line`).toBeGreaterThan(0);
-      expect(wav.firstQuarterMean, `${sting.file} opens on silence`).toBeGreaterThan(0);
+      expect(wav.spanHeadMean, `${sting.file} opens on silence`).toBeGreaterThan(0);
       expect(
-        wav.lastQuarterMean,
-        `${sting.file} ends as flat as it began, so it is a tone bed and not a sting`,
-      ).toBeLessThan(wav.firstQuarterMean);
-      expect(wav.durationSec, `${sting.file} is too long to sit over a hit`).toBeLessThan(2);
+        wav.spanTailMean,
+        `${sting.file} ends as loud as it began, so it is a tone bed and not a sting`,
+      ).toBeLessThan(wav.spanHeadMean);
+      expect(wav.spanSec, `${sting.file} is too long to sit over a hit`).toBeLessThan(2);
     });
 
     it(`credits ${sting.file} to the person who released it, from the page they released it from`, () => {
@@ -471,5 +481,82 @@ describe('the committed stings', () => {
       // BootScene's own table is the one place a sting file is named, as the map alone names its bed
       expect(named, `${file} is named outside the load table`).toEqual(['BootScene.ts']);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The tool the committed bytes come from: the pack ships 24-bit AIFF only, so every sting in the repo is
+// `remint-aiff.ts`'s output. Its teeth are pinned here on a file minted in this test, not on a download.
+// ---------------------------------------------------------------------------
+
+/** The 80-bit IEEE extended sample rate the AIFF `COMM` chunk carries, built rather than hard-coded. */
+function extendedRate(rate: number): Buffer {
+  const exponent = Math.floor(Math.log2(rate));
+  const out = Buffer.alloc(10);
+  out.writeUInt16BE(16383 + exponent, 0);
+  out.writeBigUInt64BE(BigInt(rate) << BigInt(63 - exponent), 2);
+  return out;
+}
+
+/** An IFF chunk: four bytes of id, a big-endian body length, the body. */
+function iffChunk(id: string, body: Buffer): Buffer {
+  const out = Buffer.alloc(8 + body.length);
+  out.write(id, 0, 'latin1');
+  out.writeUInt32BE(body.length, 4);
+  body.copy(out, 8);
+  return out;
+}
+
+/** A 2-channel 24-bit AIFF in the pack's own shape: `COMM` then `SSND`, big-endian 3-byte samples. */
+function mintAiff(frames: number[][], sampleRate = 44100): Buffer {
+  const channels = 2;
+  const comm = Buffer.alloc(8);
+  comm.writeInt16BE(channels, 0);
+  comm.writeUInt32BE(frames.length, 2);
+  comm.writeInt16BE(24, 6);
+  const sound = Buffer.alloc(frames.length * channels * 3);
+  let at = 0;
+  for (const frame of frames)
+    for (const value of frame) {
+      sound.writeUIntBE(value < 0 ? value + 2 ** 24 : value, at, 3); // 24-bit two's complement
+      at += 3;
+    }
+  const body = Buffer.concat([
+    iffChunk('COMM', Buffer.concat([comm, extendedRate(sampleRate)])),
+    iffChunk('SSND', Buffer.concat([Buffer.alloc(8), sound])), // the chunk's own offset and seek, both zero
+  ]);
+  const form = Buffer.alloc(12);
+  form.write('FORM', 0, 'latin1');
+  form.writeUInt32BE(4 + body.length, 4);
+  form.write('AIFF', 8, 'latin1');
+  return Buffer.concat([form, body]);
+}
+
+describe('the re-mint tool', () => {
+  it('narrows a 24-bit AIFF to a 16-bit PCM WAV and keeps every sample its own sign', () => {
+    const frames = [
+      [0, 0],
+      [8_388_607, -8_388_608], // the 24-bit extremes, one per channel
+      [256, -256], // one full 16-bit step up and one down
+      [1, -1], // sub-LSB noise: the positive lands on the centre line, the negative stays under it
+      [-300, 300],
+    ];
+
+    const out = wav(readAiff(mintAiff(frames), 'synthetic.aif'));
+
+    expect(out.subarray(0, 4).toString('latin1')).toBe('RIFF');
+    expect(out.subarray(8, 12).toString('latin1')).toBe('WAVE');
+    expect(out.readUInt16LE(20), 'the tool wrote something other than uncompressed PCM').toBe(1);
+    expect(out.readUInt16LE(22), 'the channel count did not survive the re-mint').toBe(2);
+    expect(out.readUInt32LE(24), 'the sample rate did not survive the re-mint').toBe(44100);
+    expect(out.readUInt16LE(34), 'the tool did not narrow the file to 16-bit').toBe(16);
+    const dataBytes = out.readUInt32LE(40);
+    expect(out.length, 'the data chunk outgrew its own header').toBe(44 + dataBytes);
+
+    const samples: number[] = [];
+    for (let i = 0; i < dataBytes; i += 2) samples.push(out.readInt16LE(44 + i));
+    expect(samples, 'the narrowing moved a sample or lost its sign').toEqual([
+      0, 0, 32_767, -32_768, 1, -1, 0, -1, -2, 1,
+    ]);
   });
 });
