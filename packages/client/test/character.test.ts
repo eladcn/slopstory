@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -242,6 +242,30 @@ describe('character creation', () => {
     // source text, not behaviour: this pins that the sheet owns the focus ring so the screen adds
     // none. Arrow-key movement inside the group is native and jsdom does not implement it.
     expect(tokensCss).toMatch(/\.look:has\(input:focus-visible\)/);
+
+    // the wash belongs to the body's feet line: any drift between the two reddens this case
+    const shadow = well(m).querySelector<HTMLElement>('.shadow')!;
+    expect(shadow.style.bottom).toBe('var(--space-4)');
+    expect(shadow.style.bottom).toBe(previewSprite(m).style.bottom);
+
+    // the class owns the wash, so its size and ink are read off the sheet, never typed here
+    const shadowRule = /\.shadow\s*\{[^}]*\}/.exec(tokensCss)?.[0];
+    if (shadowRule === undefined) throw new Error('tokens.css has no .shadow rule');
+    expect(shadowRule).toMatch(/width:\s*var\(--shadow-w\)/);
+    expect(shadowRule).toMatch(/background:\s*var\(--shadow-color\)/);
+    expect(shadowRule.includes('box-shadow')).toBe(false);
+
+    // and no seat under the client compensates for a border the sheet already absorbed
+    const seatsUnder = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory() ? seatsUnder(path.join(dir, entry.name)) : [path.join(dir, entry.name)],
+      );
+    for (const file of seatsUnder(path.join(repoRoot, 'packages/client/src'))) {
+      for (const seat of readFileSync(file, 'utf8').matchAll(/bottom:[^;"'`]*/g)) {
+        expect(seat[0].includes('var(--border-1)'), `${file} floats its shadow`).toBe(false);
+      }
+    }
+
     m.creation.unmount();
   });
 
