@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en" data-skin="day">
+<head>
+<meta charset="utf-8">
+<title>SlopStory — loot HUD (Step 3, 1280 wide)</title>
+<link rel="stylesheet" href="../system/tokens.css">
+<link rel="stylesheet" href="pile.css">
+<style>
+  /* Mock page furniture: the state headings and the gaps between stages. Not the system. */
+  /* No page padding: a stage is exactly 1280 CSS px and the 1280-wide screenshot
+   * must show all 40 tiles of it. Headings are indented instead. */
+  body { padding: var(--space-8) 0; }
+  h1 { font-size: var(--text-xl); margin: 0 0 var(--space-2) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  h2 { font-size: var(--text-md); margin: var(--space-16) 0 var(--space-4) var(--space-8); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--accent-gold); }
+  p.note { color: var(--text-muted); font-size: var(--text-sm); max-width: 96ch; margin: 0 0 var(--space-4) var(--space-8); }
+  code { font-size: var(--text-sm); color: var(--text-secondary); }
+
+  /* Screen layout. Every anchor is design/combat/combat.html's, unchanged; the only
+   * element this screen adds is the purse row inside the status strip. */
+  .hud-anchor { position: absolute; z-index: 5; }
+  .hud-map { top: var(--space-4); left: var(--space-4); }
+  .hud-right { top: var(--space-4); right: var(--space-4); display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); }
+  .hud-target { top: var(--space-4); left: 50%; transform: translateX(-50%); }
+  .hud-controls { bottom: var(--space-4); left: var(--space-4); }
+  .hud-me { bottom: var(--space-4); right: var(--space-4); }
+  .hud-callout { bottom: var(--space-16); left: 50%; transform: translateX(-50%); }
+  .hud-announce { top: calc(var(--space-8) * 3); left: 50%; transform: translateX(-50%); z-index: 6; }
+  .hud-map__name { font-size: var(--text-md); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .hud-map__sub { font-size: var(--text-2xs); color: var(--text-muted); letter-spacing: var(--tracking-label); text-transform: uppercase; }
+  .roster { display: flex; flex-direction: column; gap: var(--space-1); margin-top: var(--space-1); }
+  .roster__row { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-primary); letter-spacing: var(--tracking-label); }
+  .roster__swatch { width: var(--space-3); height: var(--space-3); border: var(--border-1) solid var(--border-ink); }
+  .roster__row--you { color: var(--nameplate-local); }
+  .controls-list { display: flex; flex-direction: column; gap: var(--space-1); }
+  .controls-list li { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary); letter-spacing: var(--tracking-label); text-transform: uppercase; list-style: none; }
+  .controls-list ul { margin: 0; padding: 0; }
+
+  /* Status strip: step 2's rows unchanged, plus the purse as the fourth row. The row
+   * is `label + number`, not `label + meter`: a purse is a count with a ceiling the
+   * player cannot spend past, not a gauge, and a gold bar under the gold EXP bar
+   * would be two bars whose only difference is their number. Every .status* rule,
+   * including .status__value for the purse row, comes from design/system/tokens.css
+   * -- this mock deliberately draws the strip with NO local copy, so if the system
+   * sheet ever loses one of them the strip visibly falls apart here rather than
+   * drifting quietly (the roster and stats promotion precedent). */
+
+  .cloud { position: absolute; background: var(--world-cloud); opacity: 0.55; }
+  .hill { position: absolute; left: 0; right: 0; background: var(--world-hill-near); border-top: var(--border-1) solid var(--border-ink); }
+
+  /* One state on its own: the page becomes exactly the stage, 1280 x 704. */
+  body.single { padding: 0; }
+  body.single h1, body.single p.note, body.single h2 { display: none; }
+  body.single section.state { margin: 0; }
+</style>
+</head>
+<body>
+
+<h1>SlopStory — loot on the ground, seeds in the purse</h1>
+<p class="note">PRD #143 step 1 on the screen that already ships: the pile where the mob died, and the purse as the fourth row of the status strip. The world block is the same stand-in as <code>design/hud/hud.html</code> and <code>design/combat/combat.html</code>, so the chrome can be diffed against steps 1 and 2. Piles are drawn from <code>pile.css</code> — the same bitmaps as <code>pile.json</code>. Every value is a token from <code>../system/tokens.css</code>; no hex literal and no new colour appears on this page. Desktop only; phones are out of scope.</p>
+
+<section class="state" id="state-drop"><h2>State: drop — a kill paid, the pile not yet taken (the normal view)</h2>
+<p class="note">The Bramblet fell at x 544 on the ground line and left a heap. The mob, its bar and the engaged-mob chip are gone (step 2's kill state), so the pile is the only new thing on screen. <kbd>J</kbd> killed it and no new key takes it: walking onto it does.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:468px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:480px;bottom:152px">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:292px">Jo</span>
+
+  <div class="shadow" style="left:556px;bottom:96px" aria-hidden="true"></div>
+  <div class="pile pile--heap" style="left:540px;bottom:96px" role="img" aria-label="A pile of seeds"></div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 3</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:73%"></div><span class="meter__value">44 / 60</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:60%"></div><span class="meter__value">240 / 400</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">40</span></div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-picked-up"><h2>State: picked up — the contact took it (the reward moment)</h2>
+<p class="note">The body walked over the pile. The pile is gone (the server deletes it and only one tab is ever paid), the purse row has moved from <code>40</code> to <code>80</code>, and the float prints what was added. The float is <code>aria-hidden</code>: the purse row is the live region that speaks it.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:544px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:556px;bottom:152px">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:292px">Jo</span>
+  <span class="float float--kill" style="left:556px;bottom:176px" aria-hidden="true">+40 seeds</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status" role="status" aria-live="polite">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 3</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:73%"></div><span class="meter__value">44 / 60</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:62%"></div><span class="meter__value">248 / 400</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">80</span></div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-empty"><h2>State: empty — nothing has dropped yet (a fresh session)</h2>
+<p class="note">A player who has killed nothing sees <code>Seeds 0</code>, not a hidden row: the purse is one of the player's own numbers and it should be visible before it has a value, the way HP and EXP are. Nothing in the world explains the zero — there is nothing to explain.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:700px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:712px;bottom:152px">Pip</span>
+  <div class="mob" style="left:820px;bottom:96px" aria-hidden="true">
+    <div class="meter meter--sm mob__bar"><div class="meter__fill meter__fill--hp" style="width:100%"></div></div>
+  </div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 1/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 1</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:100%"></div><span class="meter__value">60 / 60</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:0%"></div><span class="meter__value">0 / 40</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">0</span></div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-loading"><h2>State: loading — joining the room, the purse unknown</h2>
+<p class="note">Before the first server snapshot the strip is a skeleton, <code>aria-busy="true"</code>, exactly as step 2 draws HP and EXP. The purse is never guessed at from local storage while the snapshot is out of reach: a number that later jumps is worse than a skeleton.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:332px;bottom:152px">Pip</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--warn"><span class="pill__dot"></span>Joining</span>
+    <div class="panel" role="status" aria-busy="true" aria-label="Players in this map">
+      <span class="label visually-hidden">Loading player list</span>
+      <span class="skeleton label" style="display:block;width:88px" aria-hidden="true">&nbsp;</span>
+      <div class="roster">
+        <span class="skeleton roster__row" style="display:block;width:120px;color:transparent" aria-hidden="true">&nbsp;</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status" aria-busy="true">
+    <span class="visually-hidden">Loading your health, experience and seeds</span>
+    <div class="status__head">
+      <span class="label">You</span>
+      <div class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span></div>
+      <span class="status__level skeleton" style="color:transparent;width:var(--space-12)" aria-hidden="true">&nbsp;</span>
+    </div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><span class="skeleton" style="position:absolute;inset:0" aria-hidden="true">&nbsp;</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><span class="skeleton" style="position:absolute;inset:0" aria-hidden="true">&nbsp;</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value skeleton" style="color:transparent;width:calc(var(--space-8) + var(--space-2))" aria-hidden="true">&nbsp;</span></div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-full"><h2>State: full — a pickup at the ceiling pays the difference and says so</h2>
+<p class="note">The purse held 495 of <code>PURSE_MAX</code> 500 and a 40-seed heap landed on the body. The server pays 5 and the pile is gone either way (one pickup per pile), so the words have to arrive with the number: the banner is what stops 5 reading as a bug. The float carries the same figure the purse moved by — never the amount dropped.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:544px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:556px;bottom:152px">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:292px">Jo</span>
+  <span class="float float--kill" style="left:556px;bottom:176px" aria-hidden="true">+5 seeds</span>
+
+  <div class="hud-anchor hud-announce panel announce" role="status" aria-live="polite">
+    <div class="announce__title">Purse is full</div>
+    <div class="announce__body">5 seeds added · 35 seeds left behind</div>
+  </div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 6</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:100%"></div><span class="meter__value">120 / 120</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:88%"></div><span class="meter__value">440 / 500</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">500</span></div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-variants"><h2>State: variants — the three piles at the size they draw in play</h2>
+<p class="note">The same kill range read three ways, drawn one tile wide on the ground line: a <em>loose</em> scattering from the lower third of a kind's declared range, a <em>heap</em> in a split pod from the middle third, and a tied <em>pouch</em> from the top third. The variant is the only difference a player can see — none of the three prints its amount, because the amount is not theirs until they are holding it. The tab that did not land the killing blow sees none of them.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:900px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:912px;bottom:152px">Pip</span>
+
+  <div class="shadow" style="left:284px;bottom:96px" aria-hidden="true"></div>
+  <div class="pile pile--loose" style="left:268px;bottom:96px" role="img" aria-label="A pile of seeds"></div>
+  <div class="shadow" style="left:528px;bottom:96px" aria-hidden="true"></div>
+  <div class="pile pile--heap" style="left:512px;bottom:96px" role="img" aria-label="A pile of seeds"></div>
+  <div class="shadow" style="left:772px;bottom:96px" aria-hidden="true"></div>
+  <div class="pile pile--pouch" style="left:756px;bottom:96px" role="img" aria-label="A pile of seeds"></div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 1/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 3</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:73%"></div><span class="meter__value">44 / 60</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:60%"></div><span class="meter__value">240 / 400</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">40</span></div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-not-yours"><h2>State: another player's pile — this tab sees nothing</h2>
+<p class="note">Jo killed the Bramblet at x 544; the pile belongs to her and this tab is never told about it. The correct render of a pile you cannot take is <em>no pile</em>, so this state is drawn to be compared with <em>drop</em> and found to have nothing extra in it: no ghost, no outline, no placeholder. It is the ownership rule made visible.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:468px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:480px;bottom:152px">Pip</span>
+  <div class="avatar avatar--remote" style="left:560px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:572px;bottom:292px">Jo</span>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 3</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:73%"></div><span class="meter__value">44 / 60</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:60%"></div><span class="meter__value">240 / 400</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">40</span></div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-dusk"><h2>State: dusk skin — the pile over the evening world</h2>
+<p class="note"><code>data-skin="dusk"</code> on the stage root. The pile's palette is chrome-side gold, not world-side, so it does <em>not</em> follow the skin: it is the one bright thing on the ground in both skins, which is why it is legible against a dark glade as well as a bright one.</p>
+<div class="stage" data-skin="dusk">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:468px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:480px;bottom:152px">Pip</span>
+  <div class="mob" style="left:900px;bottom:96px" aria-hidden="true">
+    <div class="meter meter--sm mob__bar"><div class="meter__fill meter__fill--hp" style="width:40%"></div></div>
+  </div>
+
+  <div class="shadow" style="left:556px;bottom:96px" aria-hidden="true"></div>
+  <div class="pile pile--heap" style="left:540px;bottom:96px" role="img" aria-label="A pile of seeds"></div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 1/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 3</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:73%"></div><span class="meter__value">44 / 60</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:60%"></div><span class="meter__value">240 / 400</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">40</span></div>
+  </div>
+</div>
+
+</section>
+<section class="state" id="state-high-contrast"><h2>State: success — high-contrast skin, controls hint hidden</h2>
+<p class="note"><code>data-skin="high-contrast"</code> on the stage root and the controls hint hidden with <kbd>H</kbd> (its state persists between visits), as step 1 draws it. The purse row is unchanged: the word <code>Seeds</code> and its number are the signal, so there is nothing to lift.</p>
+<div class="stage" data-skin="high-contrast">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:468px;bottom:96px"></div>
+  <span class="nametag nametag--local" style="left:480px;bottom:152px">Pip</span>
+  <div class="avatar avatar--remote" style="left:900px;bottom:236px"></div>
+  <span class="nametag nametag--remote" style="left:912px;bottom:292px">Jo</span>
+
+  <div class="shadow" style="left:556px;bottom:96px" aria-hidden="true"></div>
+  <div class="pile pile--heap" style="left:540px;bottom:96px" role="img" aria-label="A pile of seeds"></div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 2/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+        <span class="roster__row"><span class="roster__swatch" style="background:var(--avatar-remote)"></span>Jo</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 3</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:73%"></div><span class="meter__value">44 / 60</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:60%"></div><span class="meter__value">240 / 400</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">80</span></div>
+  </div>
+</div>
+</section>
+
+<section class="state" id="state-expired"><h2>State: expired — the TTL took it unrewarded</h2>
+<p class="note"><code>LOOT_TTL_MS</code> ran out before the body reached it. The pile disappears and nothing else changes: no message, no float, no number. A player who was not going to reach it has nothing to be told, and a message for a loss nobody suffered trains them to ignore the banner that matters (<em>full</em>). Drawn here so the absence is a specified state and not an accident of deletion.</p>
+<div class="stage">
+  <div class="hill" style="bottom:96px;height:80px"></div>
+  <div class="cloud" style="left:160px;top:64px;width:160px;height:32px"></div>
+  <div class="cloud" style="left:704px;top:112px;width:224px;height:24px"></div>
+  <div class="cloud" style="left:1024px;top:48px;width:128px;height:32px"></div>
+  <div class="ground" style="bottom:0;height:96px"></div>
+  <div class="platform" style="left:256px;bottom:224px;width:192px"></div>
+  <div class="platform" style="left:544px;bottom:320px;width:160px"></div>
+  <div class="platform" style="left:832px;bottom:224px;width:224px"></div>
+  <div class="ladder" style="left:608px;bottom:96px;height:224px"></div>
+  <div class="avatar avatar--local" style="left:320px;bottom:320px"></div>
+  <span class="nametag nametag--local" style="left:332px;bottom:376px">Pip</span>
+  <div class="mob" style="left:820px;bottom:96px" aria-hidden="true">
+    <div class="meter meter--sm mob__bar"><div class="meter__fill meter__fill--hp" style="width:100%"></div></div>
+  </div>
+
+  <div class="hud-anchor hud-map panel">
+    <div class="hud-map__name">Fernhollow Glade</div>
+    <div class="hud-map__sub">Map 1 of 1</div>
+  </div>
+
+  <div class="hud-anchor hud-right">
+    <span class="pill pill--ok"><span class="pill__dot"></span>Connected</span>
+    <div class="panel" role="status" aria-label="Players in this map">
+      <span class="label">Players 1/8</span>
+      <div class="roster">
+        <span class="roster__row roster__row--you"><span class="roster__swatch" style="background:var(--avatar-local)"></span>Pip · You</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-controls panel">
+    <span class="label">Controls</span>
+    <div class="controls-list">
+      <ul>
+        <li><span class="kbd">←</span><span class="kbd">→</span> Run</li>
+        <li><span class="kbd">Space</span> Jump</li>
+        <li><span class="kbd">↓</span><span class="kbd">Space</span> Drop through</li>
+        <li><span class="kbd">↑</span> Climb ladder</li>
+        <li><span class="kbd">J</span> Attack</li>
+        <li><span class="kbd">M</span> Mute</li>
+        <li><span class="kbd">H</span> Hide this</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="hud-anchor hud-me panel status">
+    <div class="status__head"><span class="label">You</span><span class="status__level">Lv 3</span></div>
+    <div class="status__row"><span class="status__label">HP</span><div class="meter"><div class="meter__fill meter__fill--hp" style="width:73%"></div><span class="meter__value">44 / 60</span></div></div>
+    <div class="status__row"><span class="status__label">EXP</span><div class="meter"><div class="meter__fill meter__fill--xp" style="width:60%"></div><span class="meter__value">240 / 400</span></div></div>
+    <div class="status__row"><span class="status__label">Seeds</span><span class="status__value">40</span></div>
+  </div>
+</div>
+
+</section>
+
+<script>
+  /* Mock-only affordance, not part of the system: ?state=<id> (or #<id>) shows one state
+   * on its own, at exactly the stage size, for the screenshots. Same hook design/sound/ uses. */
+  const want = (location.hash.replace('#','') || new URLSearchParams(location.search).get('state') || '').trim();
+  if (want) {
+    document.querySelectorAll('section.state').forEach((s) => { if (s.id !== want) s.remove(); });
+    document.body.classList.add('single');
+    document.title = document.title + ' · ' + want;
+  }
+</script>
+</body>
+</html>

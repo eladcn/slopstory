@@ -1,8 +1,8 @@
 {
   "framesJson": "7c172d55ea8e3875bdbddee59420cf663e0d0a9fda4d2784dcad1d339449583e",
   "spritesCss": "1ab4c1b715ccc16629d399ecc845eea8e5b85c17d78dbc9ecef66c2ed49230e3",
-  "tokensCss": "3b1266c952b6e504f1eaea9af542114b349691dbb301600bc5d9e6b903c88cd1",
-  "generator": "7be273ea8c464d3c72ab233948e137edc2765ec0ad51867e84e5cf74d28b7238",
+  "tokensCss": "9fb63efd786e5b4955cfdc54fbab4e5232696738e66dbef2236f078078bb37f2",
+  "generator": "f5bd917afec14d82cacfd01523b75799f6a81e9c78f4dd8689de9eb5b618eddf",
   "sets": {
     "attack": [
       "attack_0_windup",
@@ -84,10 +84,6 @@
     "walk_3_pass": 66
   },
   "heroScale": {
-    "w": 2,
-    "h": 2
-  },
-  "mobScale": {
     "w": 2,
     "h": 2
   }

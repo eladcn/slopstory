@@ -681,6 +681,21 @@ canvas,
 .sprite--look-4 { --hero-tunic: var(--hero-look-4-tunic); --hero-tunic-dark: var(--hero-look-4-dark); }
 
 .sprite--mob { width: var(--mob-w); height: var(--mob-h); }
+
+/* ---- pile: a kill's seeds on the ground (design/loot/, PRD #143). The same shape as
+ * .sprite: the box and the pixel rules are the system's, the bitmaps are the design's
+ * (pile.css, from pile.json) -- so a variant is a class, never a size. It is exactly one
+ * tile square, so it takes --tile and no size token of its own; the art fills the tile
+ * and its bottom source row sits on the ground line the body died on. The bitmaps carry
+ * their own ink ring, so there is no border here either. ---- */
+.pile {
+  position: absolute;
+  width: var(--tile);
+  height: var(--tile);
+  image-rendering: pixelated;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
 /* One drawn facing, mirrored for the other (PRD #25 Q3). No vertical flip. */
 .sprite--left { transform: scaleX(-1); }
 
@@ -1008,5 +1023,24 @@ canvas,
  * pushing its value. ---- */
 .stats { display: grid; grid-template-columns: calc(var(--tile) * 3) 1fr; gap: var(--space-2) var(--space-2); align-items: baseline; }
 .stats > .label { min-width: 0; }
+
+/* ---- status strip: the player's own numbers, bottom-right (HP, EXP, and the purse
+ * from design/loot/ onward). Three consumers draw it now -- design/combat/ and
+ * design/loot/ as mocks and packages/client/src/hud.ts in the product -- which is the
+ * case that moved .roster* and .stats here: a client module cannot import a per-mock
+ * <style> block, so today hud.ts hand-copies these seven rules. design/combat/ keeps
+ * its byte-equivalent copies as frozen reference. Values are the map contract's own
+ * arithmetic: the strip is nine tiles wide and a row label is a --space-12 column plus
+ * a gap, so the widths that were written as 288px and 56px are the same numbers the
+ * client already uses. The purse row prints a figure, never a meter: a count with a
+ * ceiling is not a gauge (design/loot/README.md). ---- */
+.status { display: flex; flex-direction: column; gap: var(--space-2); min-width: calc(var(--tile) * 9); }
+.status__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); }
+.status__level { font-size: var(--text-md); color: var(--accent-gold); letter-spacing: var(--tracking-label); }
+.status__row { display: flex; align-items: center; gap: var(--space-2); }
+.status__label { font-size: var(--text-2xs); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--text-muted); min-width: calc(var(--space-12) + var(--space-2)); }
+.status__label--low { color: var(--meter-hp-low); }
+.status .meter { flex: 1; }
+.status__value { font-size: var(--text-sm); color: var(--text-primary); letter-spacing: var(--tracking-label); }
 
 /* (four starting looks: their tokens live in :root with the rest of the hero palette) */
