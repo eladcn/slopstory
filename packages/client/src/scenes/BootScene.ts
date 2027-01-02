@@ -7,6 +7,10 @@ export const WORLD_ATLAS = 'world';
 /** GameScene asks for these by texture key, so each becomes a texture of its own off the atlas. */
 const ATLAS_RECIPE_KEYS = ['ground-cap', 'loam-tile', 'ladder-tile'] as const;
 
+/** The event stings, in the theme's own shape: the key is the file, and no scene names a file. */
+export const SFX_FILES = { hit: 'hit.wav', kill: 'kill.wav' } as const;
+export type SfxEvent = keyof typeof SFX_FILES;
+
 export class BootScene extends Phaser.Scene {
   private artFailed = false;
 
@@ -24,6 +28,8 @@ export class BootScene extends Phaser.Scene {
     this.load.atlas(WORLD_ATLAS, '/assets/world.png', '/assets/world.json');
     const theme = MAIN_WORLD.theme;
     if (theme) this.load.audio(theme.key, '/assets/audio/' + theme.file);
+    for (const [key, file] of Object.entries(SFX_FILES))
+      this.load.audio(key, '/assets/audio/' + file);
   }
 
   create(): void {

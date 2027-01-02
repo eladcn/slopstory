@@ -3134,9 +3134,10 @@ it('two tabs cross into another channel with the keyboard while the map keeps ru
 // account — a playCount is a call handed to the sound manager, never a sound somebody heard.
 // ---------------------------------------------------------------------------
 
-/** This tab never lets the theme's bytes arrive, so Chrome's line for that aborted file is the case working. */
+/** This tab never lets the theme's or a sting's bytes arrive, so Chrome's line for that aborted file is the
+ * case working; the same courtesy covers both committed audio kinds the world loads. */
 const ABORTED_AUDIO = new RegExp(
-  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\/assets\/audio\/[a-z0-9-]+\.ogg$`,
+  String.raw`${DESIGNED_PROBE_401.source}|Failed to load resource:.*\/assets\/audio\/[a-z0-9-]+\.(ogg|wav)$`,
 );
 
 /** What the sound engine reports, as src/devtools.ts declares it. */
@@ -3146,6 +3147,7 @@ interface SlopSound {
   theme?: string;
   blocked: boolean;
   loop?: { startSec: number; fadeSec: number };
+  sfx: string[];
 }
 const soundIn = (page: Page): Promise<SlopSound> => page.evaluate(() => window.__slop!.sound());
 
@@ -3186,6 +3188,7 @@ it('the map plays its own theme once with no gesture at all, keeps its silence w
     theme: theme.key,
     blocked: false,
     loop: loopPoints(theme.durationSec, theme.loopFadeMs),
+    sfx: [],
   });
 
   // the keys and clicks a player does reach for: the bed already going, and staying one bed
@@ -3315,6 +3318,233 @@ it('the map plays its own theme once with no gesture at all, keeps its silence w
   expect(silent.playCount).toBe(0);
   expect(silent.theme).toBeUndefined();
 }, 120_000);
+
+// ---------------------------------------------------------------------------
+// The two stings: a landed hit and a kill each have one of their own, the engine's own list is what is
+// read (never audibility), and only the tab whose own numbers moved has the kill in it. Every drive is
+// this file's own swing driver, and every count is a count — a sting asked for on every frame must fail.
+// ---------------------------------------------------------------------------
+
+/** Counted, not matched: `toContain` would let a per-frame fire through. */
+const countSting = (sfx: string[], key: string): number => sfx.filter((k) => k === key).length;
+
+/**
+ * Runs `drive` while one tab's own wire is sampled for one mob's hp, and answers how many times that hp
+ * moved down — the same event the scene stings for, read off the same numbers rather than guessed from a
+ * driver's log. Equal readings are one reading, and a mob the wire no longer holds answers no reading.
+ */
+async function sampleWireHpDrops<T>(
+  page: Page,
+  mobId: string,
+  drive: () => Promise<T>,
+): Promise<{ drops: number; out: T }> {
+  const trace: number[] = [];
+  let sampling = true;
+  const sampler = (async () => {
+    while (sampling) {
+      const mob = await mobIn(page, mobId);
+      if (mob) trace.push(mob.hp);
+      await wait(60);
+    }
+  })();
+  const out = await drive();
+  sampling = false;
+  await sampler;
+  const distinct = trace.filter((hp, i) => i === 0 || hp !== trace[i - 1]);
+  let drops = 0;
+  for (let i = 1; i < distinct.length; i++) if (distinct[i]! < distinct[i - 1]!) drops++;
+  return { drops, out };
+}
+
+it('a landed hit and a kill each sting once for the tab that did them, and stay silent muted or starving', async () => {
+  const base = BASE_URL(dev.port);
+  const a = await open('sting-A', base); // the fighter: the only tab asserted as hearing anything
+  const b = await open('sting-B', base); // the witness: it watches the same kill and is paid nothing
+  await slopReady(a.page);
+  await slopReady(b.page);
+  await a.page.bringToFront();
+
+  await poll(
+    () => monstersIn(a.page),
+    (mobs) => mobs.length > 0,
+    'the mob to reach the fighter tab',
+    90_000,
+  );
+  const mobId = (await monstersIn(a.page))[0]!.id;
+  const fighter: Attacker = {
+    page: a.page,
+    witness: b.page,
+    id: mobId,
+    facing: 1,
+    lastX: 0,
+    lastPressAt: 0,
+    presses: 0,
+    traces: [],
+    wireMs: [],
+    diedAt: 0,
+    deathBody: { x: 0, y: 0 },
+  };
+
+  // 1. one swing the wire confirms is exactly one 'hit', and stays one over the frames that follow it
+  const firstHp = (await mobIn(a.page, mobId))!.hp;
+  const firstSwing = await sampleWireHpDrops(a.page, mobId, async () => {
+    await pressOnce(fighter, firstHp);
+    // the frames that decide the case: a sting asked for every frame is hundreds by now
+    await wait(1_000);
+  });
+  expect(firstSwing.drops, `the first swing did not move ${mobId}'s hp`).toBe(1);
+  const oneHit = await poll(
+    () => soundIn(a.page),
+    (s) => countSting(s.sfx, 'hit') >= 1,
+    'the hit sting to reach the fighter tab',
+  );
+  expect(oneHit.sfx, `one confirmed hit on ${mobId} stung more than once`).toEqual(['hit']);
+
+  // 2. the kill: one 'hit' per swing the wire confirmed, exactly one 'kill', and the EXP float beside it
+  const hpToFall = (await mobIn(a.page, mobId))!.hp;
+  const beforeKill = (await soundIn(a.page)).sfx;
+  const killPhase = await sampleWireHpDrops(a.page, mobId, () =>
+    watchFurniture(
+      [
+        { label: 'A', page: a.page },
+        { label: 'B', page: b.page },
+      ],
+      async () => {
+        const steps = await fellIt(fighter);
+        // the scene raises what the killing patch brought on the frame after the patch
+        await wait(1600);
+        return steps;
+      },
+    ),
+  );
+  const drops = killPhase.drops; // the hp decreases this tab's own wire carried during the kill
+  const kill = killPhase.out;
+  const heard = (await soundIn(a.page)).sfx;
+  const since = heard.slice(beforeKill.length);
+  const leastSwings = (hp: number): number => Math.ceil(hp / ATTACK_DAMAGE); // the swings that hp is owed
+  expect(
+    kill.out.length,
+    `${mobId} did not fall (${JSON.stringify(kill.out)})`,
+  ).toBeGreaterThanOrEqual(leastSwings(hpToFall));
+  expect(
+    countSting(since, 'hit'),
+    `one sting per hp ${mobId} lost on the fighter tab's own wire, ${drops} (${JSON.stringify(heard)} / ${JSON.stringify(kill.out)})`,
+  ).toBe(drops);
+  expect(
+    countSting(since, 'hit'),
+    `more stings than the ${fighter.presses} swings the driver actually made (${JSON.stringify(heard)})`,
+  ).toBeLessThanOrEqual(fighter.presses);
+  expect(countSting(since, 'kill'), `exactly one kill sting (${JSON.stringify(heard)})`).toBe(1);
+  expect(
+    kill.floats.find(
+      (f) => f.label === 'A' && f.cls === 'float float--exp' && f.text === `+${KIND.exp} EXP`,
+    ),
+    `the killer's tab never floated the EXP it was paid (${JSON.stringify(kill.floats)})`,
+  ).toBeDefined();
+
+  // 3. the tab that only watched the kill was paid nothing, so it stings nothing for it
+  const watched = await soundIn(b.page);
+  expect(
+    countSting(watched.sfx, 'kill'),
+    `the tab that only watched stung the kill (${JSON.stringify(watched.sfx)})`,
+  ).toBe(0);
+
+  // 4. the silence the player chose is the same silence as no sound at all: the fight still happens and
+  // the float still says what it paid, only nothing reaches the manager on the way
+  const withStings = await poll(
+    () => soundIn(a.page),
+    (s) => countSting(s.sfx, 'kill') === 1,
+    'the kill sting to be in the fighter tab account',
+  );
+  await a.page.keyboard.press('KeyM');
+  const muted = await poll(
+    () => soundIn(a.page),
+    (s) => s.muted,
+    'the fighter tab to mute itself',
+  );
+  expect(muted.sfx, 'the mute moved what had already been handed').toEqual(withStings.sfx);
+
+  await poll(
+    () => mobIn(a.page, mobId),
+    (m) => m !== undefined,
+    `${mobId} to walk its patrol again`,
+    RESPAWN_WAIT_MS,
+  );
+  const hpToFallAgain = (await mobIn(a.page, mobId))!.hp;
+  fighter.presses = 0;
+  await a.page.bringToFront();
+  const mutedKill = await watchFurniture([{ label: 'A', page: a.page }], async () => {
+    const steps = await fellIt(fighter);
+    await wait(1600);
+    return steps;
+  });
+  expect(
+    mutedKill.out.length,
+    `the muted fight did not fell ${mobId} (${JSON.stringify(mutedKill.out)})`,
+  ).toBeGreaterThanOrEqual(leastSwings(hpToFallAgain));
+  expect(
+    mutedKill.floats.find((f) => f.cls === 'float float--exp' && f.text === `+${KIND.exp} EXP`),
+    `muting cost the kill its information, not only its feel (${JSON.stringify(mutedKill.floats)})`,
+  ).toBeDefined();
+  const afterMute = await soundIn(a.page);
+  expect(afterMute.sfx, 'a muted fight rang a sting').toEqual(withStings.sfx);
+  expect(afterMute.playCount, 'a muted fight reached the sound manager').toBe(muted.playCount);
+
+  // 5. a room swap starts those trackers from nothing, so it cannot ring a phantom sting
+  const beforeSwitch = afterMute.sfx;
+  await press(a.page, CHANNEL_KEY);
+  await listIsLive(a.page);
+  await press(a.page, 'ArrowDown');
+  await poll(
+    () => channelsOf(a.page),
+    (s) => s?.button.label === `Join channel ${AWAY}` && s.button.disabled === false,
+    'Ch 2 chosen with a live Join',
+  );
+  await press(a.page, 'Enter');
+  await poll(
+    () => wireChannel(a.page),
+    (c) => c === AWAY,
+    'A on the wire in channel 2',
+  );
+  await wait(1500); // the new room's own frames: first sight of its mob, and a seat that pays nothing
+  expect((await soundIn(a.page)).sfx, 'the channel switch rang a sting').toEqual(beforeSwitch);
+
+  // 6. a sting whose bytes never arrive is silence, not the art dialog: the world boots, plays and says nothing
+  const starving = await open('sting-starving', base, ABORTED_AUDIO, (request) =>
+    request.url().endsWith('.wav') ? void request.abort() : void request.continue(),
+  );
+  const outcome = await poll(
+    () =>
+      starving.page.evaluate(() => ({
+        pill: document.querySelector('.pill')?.textContent ?? '',
+        dialog: [...document.querySelectorAll('[role="alertdialog"]')]
+          .filter((el) => !el.hasAttribute('hidden'))
+          .map((el) => el.textContent ?? '')
+          .join('|'),
+      })),
+    (seen) => seen.pill.includes('Connected') || seen.dialog.includes('Art failed to load'),
+    'the load to settle into the world or into the art failure',
+  );
+  expect(
+    outcome.dialog,
+    'a sting whose bytes never arrived was read as the atlas failing',
+  ).not.toContain('Art failed to load');
+  expect(outcome.pill, 'the world never came up without its stings').toContain('Connected');
+  await slopReady(starving.page);
+  const foot = (await state(starving.page)).serverX;
+  await driveUntil(
+    starving.page,
+    'the starving tab to play',
+    (s) => s.serverX > foot + 40,
+    () => [1, false, false, false],
+  );
+  await release(starving.page);
+  await wait(500); // every chance for a sting with no bytes to be asked for anyway
+  expect(
+    (await soundIn(starving.page)).sfx,
+    'a sting with no bytes was still handed to the sound manager',
+  ).toEqual([]);
+}, 300_000);
 it('a fresh account walks the gate, names its character and enters the world through it', async () => {
   const base = BASE_URL(dev.port);
   // a handle and a character name no other case (or earlier run of this one) has ever claimed:
