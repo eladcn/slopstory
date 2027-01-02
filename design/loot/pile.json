@@ -1,0 +1,95 @@
+{
+  "pileCanvas": {
+    "srcW": 16,
+    "srcH": 16,
+    "cssW": 32,
+    "cssH": 32
+  },
+  "seat": {
+    "feetRow": 15,
+    "note": "the bottom source row sits on the surface line the body died on"
+  },
+  "codes": {
+    "g": "--accent-gold",
+    "d": "--accent-gold-deep",
+    "c": "--surface-chip",
+    "b": "--world-loam",
+    "n": "--world-loam-dark",
+    "l": "--world-loam-light",
+    "k": "--border-ink"
+  },
+  "variants": {
+    "loose": [
+      {
+        "name": "loose_0",
+        "ms": 0,
+        "rows": [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          ".kkkk......kkkk.",
+          ".kcgk.kkkk.kcgk.",
+          ".kggk.kcgk.kggk.",
+          ".kddk.kddk.kddk.",
+          ".kkkk.kkkk.kkkk."
+        ]
+      }
+    ],
+    "heap": [
+      {
+        "name": "heap_0",
+        "ms": 0,
+        "rows": [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          ".......kkkk.....",
+          "...kkkkkcgkkkkk.",
+          "...kcgkkggkkcgk.",
+          "...kggkkddkkggk.",
+          "..kkddkkkkkkddk.",
+          "..kkkkkllllkkkk.",
+          "..kbbbbbbbbbbk..",
+          "..knnnnnnnnnnk..",
+          "..kkkkkkkkkkkk.."
+        ]
+      }
+    ],
+    "pouch": [
+      {
+        "name": "pouch_0",
+        "ms": 0,
+        "rows": [
+          "................",
+          ".......gg.......",
+          "......kkkk......",
+          "......kbbk......",
+          "......kkkk......",
+          "...gggggggggg...",
+          "...klbbbbbbnk...",
+          "...klbbbbbbnk...",
+          "...klbbbbbbnk...",
+          "...klbbbbbbnk...",
+          "...klbbbbbbnk...",
+          "...klbbbbbbnk...",
+          "...klbbbbbbnk...",
+          "kkkklbbbbbbnkkkk",
+          "kdkknnnnnnnnkkdk",
+          "kkkkkkkkkkkkkkkk"
+        ]
+      }
+    ]
+  }
+}
