@@ -16,6 +16,7 @@ import { audioEngine, loopPoints, type AudioEngine } from '../audio';
 import { mountChannelList, type ChannelList } from '../channels';
 import { heroFrame, heroSet } from '../heroFrames';
 import { createHud, type Hud, type MobBar, syncSound, wireRoom, wireSound } from '../hud';
+import { type KickedPose, type KickedSelf } from '../kicked';
 import { kindWord, tagIdentity, tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
 import { installDevtools, type DevtoolTexture } from '../devtools';
@@ -34,6 +35,8 @@ interface NetPlayer {
   exp: number;
   hp: number;
   maxHp: number;
+  /** the wire's word for this seat having been signed out behind its back; absent until the server sets it */
+  kicked?: boolean;
 }
 
 interface NetMonster {
@@ -92,6 +95,9 @@ export class GameScene extends Phaser.Scene {
   private engaged?: { id: string; at: number };
   /** The last progression numbers seen for this seat: a rise from here is the server's award arriving. */
   private lastSelf?: { level: number; exp: number; maxHp: number };
+  // the last frame the world still called ours, kept for the dialog that arrives after it goes quiet
+  private lastKnown?: { name: string; map: string; channel: number };
+  private kickedSeen = false;
   /** Read at use, not at construction: the scene is built inside `new Phaser.Game`, before the engine exists. */
   private get audio(): AudioEngine | undefined {
     return audioEngine();
@@ -99,7 +105,7 @@ export class GameScene extends Phaser.Scene {
   /** The one-gesture resume, kept so `shutdown` can drop both arms. */
   private wake?: () => void;
 
-  constructor() {
+  constructor(private readonly onKickedSeat?: (self: KickedSelf) => void) {
     super('game');
   }
 
@@ -128,6 +134,9 @@ export class GameScene extends Phaser.Scene {
       mapName: MAIN_WORLD.name,
       url: location.origin,
     });
+    // `game.destroy()` emits DESTROY and never SHUTDOWN, so the DOM this scene owns has to be torn
+    // down on the event that really fires — otherwise a re-entry leaves the old strip stacked under it.
+    this.events.once('destroy', () => this.shutdown());
     this.hud.setOnReconnect(() => void this.reconnect());
 
     // armed unconditionally — while blocked, before the first snapshot, muted too: the player who never finds
@@ -220,6 +229,8 @@ export class GameScene extends Phaser.Scene {
     this.lastMobHp.clear();
     this.engaged = undefined;
     this.lastSelf = undefined;
+    this.lastKnown = undefined;
+    this.kickedSeen = false;
 
     this.room = room;
     const prediction = createPrediction(room);
@@ -233,6 +244,18 @@ export class GameScene extends Phaser.Scene {
       if (this.room !== room) return; // a channel we have already left must not freeze the one we joined
       this.frozen = true; // the canvas keeps the last frame: the world holds still at last known positions
       this.cameras.main.stopFollow();
+      // the ONE branch (design #79): a retired seat gets its own dialog, and every other leave
+      // falls through this handler exactly as it always did
+      if (!(this.kickedSeen || room.state?.players?.get(room.sessionId)?.kicked === true)) return;
+      this.unwire?.(); // the pill path is this leave's rival: it never gets to speak
+      const entry = room.state?.players?.get(room.sessionId) as { name?: string } | undefined;
+      this.onKickedSeat?.({
+        name: entry?.name ?? this.lastKnown?.name ?? '',
+        map: MAIN_WORLD.name,
+        channel:
+          this.lastKnown?.channel ?? (room.state as { channel?: number } | undefined)?.channel ?? 1,
+        pose: this.heroScreenBox(),
+      });
     });
 
     if (import.meta.env.DEV) {
@@ -325,6 +348,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Phaser calls this when the scene goes down; the two gesture arms are the scene's own listeners to drop. */
   shutdown(): void {
+    this.hud?.destroy(); // a re-entry mounts a fresh strip; the old tab must not leave two behind
     const wake = this.wake;
     if (!wake) return;
     this.wake = undefined;
@@ -366,6 +390,19 @@ export class GameScene extends Phaser.Scene {
     this.attachRoom(next);
   }
 
+  /** The hero's own screen box for the overlay: world units are canvas px at Scale.NONE, minus the camera's scroll. */
+  private heroScreenBox(): KickedPose {
+    const avatar = this.room ? this.sprites.get(this.room.sessionId) : undefined;
+    if (!avatar) return { left: 0, top: 0, width: 0, height: 0 };
+    const box = avatar.sprite.getBounds();
+    return {
+      left: box.x - this.cameras.main.scrollX,
+      top: box.y - this.cameras.main.scrollY,
+      width: box.width,
+      height: box.height,
+    };
+  }
+
   update(): void {
     const room = this.room;
     const prediction = this.prediction;
@@ -386,8 +423,14 @@ export class GameScene extends Phaser.Scene {
     // the server owns death, but prediction runs the local body off the local keyboard: while the wire
     // says dead the local steps must be idle too, or the corpse runs on one tab and lies flat on the other
     const dead = room.state?.players?.get(room.sessionId)?.anim === 'dead';
+    // a retired seat's account no longer owns this body: the server already gates its input, and
+    // reading the flag here is also what strikes the pill path out before the leave arrives
+    const kicked = room.state?.players?.get(room.sessionId)?.kicked === true;
+    if (kicked) this.unwire?.();
+    this.kickedSeen = this.kickedSeen || kicked;
     const idle: MoveInput = { moveX: 0, jump: false, down: false, up: false, attack: false };
-    const frame = dead || this.paused ? idle : (held ?? { moveX, jump, down, up, attack });
+    const frame =
+      dead || kicked || this.paused ? idle : (held ?? { moveX, jump, down, up, attack });
     // send the due steps first, then read render values — the SDK warns on the reverse order
     prediction.step(
       prediction.predict.tick(performance.now()),
@@ -489,6 +532,11 @@ export class GameScene extends Phaser.Scene {
       if (local) {
         this.hud.updateSelf(player);
         self = player;
+        this.lastKnown = {
+          name: player.name,
+          map: MAIN_WORLD.name,
+          channel: (room.state as { channel?: number } | undefined)?.channel ?? 1,
+        };
       }
     });
 

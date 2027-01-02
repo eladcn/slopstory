@@ -15,6 +15,7 @@ interface WireEntry {
   name: string;
   kind: string;
   look: string;
+  kicked?: boolean;
 }
 
 interface SelfNumbers {
@@ -23,6 +24,7 @@ interface SelfNumbers {
   hp: number;
   maxHp: number;
   dead: boolean;
+  kicked: boolean;
   name: string;
   kind: string;
   look: string;
@@ -80,6 +82,7 @@ describe('__slop.self', () => {
       hp: 60,
       maxHp: 60,
       dead: false,
+      kicked: false,
       name: 'Vesperine',
       kind: 'character',
       look: 'Ember',
@@ -101,6 +104,7 @@ describe('__slop.self', () => {
       hp: 0,
       maxHp: 60,
       dead: true,
+      kicked: false, // a wire that never wrote the flag reads false, never the raw undefined
       name: '',
       kind: 'guest',
       look: 'Hollow',
