@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { MAIN_WORLD, SOUND_FADE_MS } from '@slopstory/shared';
 import { HERO_SETS, MOB_SETS, mobSet } from '../src/heroFrames';
-import { bake } from '../tools/generate-assets';
+import { bake, bandRows, BANDS } from '../tools/generate-assets';
 import { decodePng } from '../tools/png';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -22,10 +22,11 @@ const BAND = 'pxl-fore';
 
 /**
  * Everything the atlas ships that no code draws yet: the two hero hurt frames (no sim state asks for
- * one), the bramble shrub at rest and in pain, and the four parallax bands. The idle, walk, jump,
- * climb and attack frames left this list when #97 put the body on them, and the mob's walk frames when
- * it started wearing them; the three world recipes are drawn as textures of their own and are named
- * apart. A frame that starts being drawn has to leave this list, and that is the point of the list.
+ * one), the bramble shrub at rest and in pain. The idle, walk, jump, climb and attack frames left this
+ * list when #97 put the body on them, the mob's walk frames when it started wearing them, and the four
+ * parallax bands when #139 hung them behind the play; the three world recipes are drawn as textures of
+ * their own and are named apart. A frame that starts being drawn has to leave this list, and that is the
+ * point of the list.
  */
 const ATLAS_FRAMES_NOT_YET_CONSUMED = [
   'bramble_die',
@@ -34,10 +35,6 @@ const ATLAS_FRAMES_NOT_YET_CONSUMED = [
   'bramble_idle_1',
   'hurt_0',
   'hurt_1',
-  'pxl-far',
-  'pxl-fore',
-  'pxl-mid',
-  'pxl-near',
 ];
 
 /** The generator-owned recipes — the only atlas keys the game asks for a texture of today. */
@@ -135,6 +132,18 @@ interface AtlasManifest {
   frameMs: Record<string, number>;
   heroScale: { w: number; h: number };
   mobScale: { w: number; h: number };
+  bands: BandRow[];
+  bandScale: Record<string, { w: number; h: number }>;
+}
+
+/** One parallax band as the generator baked its row: the committed strip and the factor it scrolls at. */
+interface BandRow {
+  key: string;
+  scrollFactor: number;
+  srcW: number;
+  srcH: number;
+  cssW: number;
+  cssH: number;
 }
 
 const design = JSON.parse(
@@ -176,6 +185,12 @@ function setOf(manifest: AtlasManifest, set: string): string[] {
   const frames = manifest.sets[set];
   if (frames === undefined) throw new Error(`the manifest ships no ${set} set`);
   return frames;
+}
+
+/** The manifest's band rows: a manifest that ships no bands is as broken a contract as a missing set. */
+function bandsOf(manifest: AtlasManifest): BandRow[] {
+  if (manifest.bands === undefined) throw new Error('the manifest ships no bands');
+  return manifest.bands;
 }
 
 /** Every file under `dir`, recursively — the sources a rule must not reach into. */
@@ -432,6 +447,8 @@ describe('the world atlas', () => {
       ...HERO_SETS.map((set) => setOf(manifest, set)),
       // the mob walks on the set its own anim names, the same mapping the scene wears it from
       setOf(manifest, mobSet('run')),
+      // the four bands are drawn IN PLACE off the atlas by the parallax layers, so they are worn, not spare
+      bandsOf(manifest).map((band) => band.key),
     ].flat();
     const shipped = [...worn, ...ATLAS_FRAMES_NOT_YET_CONSUMED];
     expect(keys.filter((key) => !ATLAS_RECIPE_KEYS.includes(key)).sort()).toEqual(
@@ -491,6 +508,48 @@ describe('the world atlas', () => {
       w: design.heroCanvas.cssW / design.heroCanvas.srcW,
       h: design.heroCanvas.cssH / design.heroCanvas.srcH,
     });
+  });
+
+  // The four parallax bands are the atlas's only other in-place paint, and the manifest is where the
+  // client reads them from: draw order, the factor each scrolls at, and the scale its own pixels draw at.
+  it('names the four bands in draw order with the factor each scrolls at and the scale its pixels draw at', () => {
+    const manifest = JSON.parse(
+      readAsset(committedDir, 'atlas-manifest.json').toString('utf8'),
+    ) as AtlasManifest;
+    const bands = bandsOf(manifest);
+    // one table in the generator decides the order and the factors; the sheet's own rows are pinned to it in mapArt.test.ts
+    expect(bands.map((band) => band.key)).toEqual(BANDS.map((band) => band.key));
+    expect(bands.map((band) => band.scrollFactor)).toEqual(BANDS.map((band) => band.scrollFactor));
+    for (const band of bands) {
+      const layer = design.layers.find((candidate) => candidate.key === band.key);
+      expect(layer, `frames.json ships no ${band.key} layer`).toBeDefined();
+      expect({ key: band.key, srcW: band.srcW, srcH: band.srcH }, band.key).toEqual({
+        key: layer!.key,
+        srcW: layer!.srcW,
+        srcH: layer!.srcH,
+      });
+      const scale = manifest.bandScale[band.key];
+      expect(scale, `${band.key} ships no scale`).toBeDefined();
+      // derived off the row's own source and CSS pixels — and every strip really does draw at 2x2
+      expect(scale, `${band.key} scale is not its CSS size over its source size`).toEqual({
+        w: band.cssW / band.srcW,
+        h: band.cssH / band.srcH,
+      });
+    }
+    expect(
+      Object.entries(manifest.bandScale).map(([key, scale]) => `${key} ${scale.w}x${scale.h}`),
+    ).toEqual(['pxl-far 2x2', 'pxl-mid 2x2', 'pxl-near 2x2', 'pxl-fore 2x2']);
+  });
+
+  // Both directions of the join are the generator's own throws, proven by handing its function a mutated
+  // sheet in memory: the design is never edited and a table row cannot quietly outlive its strip.
+  it('refuses a design strip with no BANDS row and a BANDS row with no committed strip', () => {
+    expect(bandRows(design.layers).map((row) => row.key)).toEqual(BANDS.map((band) => band.key));
+    const strays: Layer[] = [...design.layers, { key: 'pxl-stray', srcW: 8, srcH: 8, rects: [] }];
+    expect(() => bandRows(strays)).toThrow(/pxl-stray/);
+    expect(() => bandRows(design.layers.filter((layer) => layer.key !== 'pxl-mid'))).toThrow(
+      /pxl-mid/,
+    );
   });
 
   it('leaves the simulation alone: no atlas frame name is read under packages/shared', () => {

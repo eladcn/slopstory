@@ -62,6 +62,9 @@ export async function openPage(
   // a case that wants a request to never arrive (the committed atlas, say) aborts it here, before the
   // navigation, which is the only point interception can be armed
   intercept?: (request: HTTPRequest) => void,
+  // a case that wants the page to answer differently than this browser does (no WebGL at all, say) arms
+  // its init script here — the only point before the navigation that it can still run first
+  init?: (page: Page) => Promise<void>,
 ): Promise<SmokePage> {
   const ctx = await browser.createBrowserContext();
   const page = await ctx.newPage();
@@ -78,6 +81,7 @@ export async function openPage(
     await page.setRequestInterception(true);
     page.on('request', intercept);
   }
+  if (init) await init(page);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   return { page, errors };
 }

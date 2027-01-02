@@ -2,7 +2,7 @@
   "framesJson": "7c172d55ea8e3875bdbddee59420cf663e0d0a9fda4d2784dcad1d339449583e",
   "spritesCss": "1ab4c1b715ccc16629d399ecc845eea8e5b85c17d78dbc9ecef66c2ed49230e3",
   "tokensCss": "3b1266c952b6e504f1eaea9af542114b349691dbb301600bc5d9e6b903c88cd1",
-  "generator": "7be273ea8c464d3c72ab233948e137edc2765ec0ad51867e84e5cf74d28b7238",
+  "generator": "6431e027e42f34f4effef9e50166a8797f040a8d57d4c49e9a19b47ea01abe38",
   "sets": {
     "attack": [
       "attack_0_windup",
@@ -90,5 +90,57 @@
   "mobScale": {
     "w": 2,
     "h": 2
+  },
+  "bands": [
+    {
+      "key": "pxl-far",
+      "scrollFactor": 0.15,
+      "srcW": 320,
+      "srcH": 56,
+      "cssW": 640,
+      "cssH": 112
+    },
+    {
+      "key": "pxl-mid",
+      "scrollFactor": 0.35,
+      "srcW": 320,
+      "srcH": 48,
+      "cssW": 640,
+      "cssH": 96
+    },
+    {
+      "key": "pxl-near",
+      "scrollFactor": 0.6,
+      "srcW": 320,
+      "srcH": 34,
+      "cssW": 640,
+      "cssH": 68
+    },
+    {
+      "key": "pxl-fore",
+      "scrollFactor": 1.3,
+      "srcW": 160,
+      "srcH": 18,
+      "cssW": 320,
+      "cssH": 36
+    }
+  ],
+  "bandScale": {
+    "pxl-far": {
+      "w": 2,
+      "h": 2
+    },
+    "pxl-mid": {
+      "w": 2,
+      "h": 2
+    },
+    "pxl-near": {
+      "w": 2,
+      "h": 2
+    },
+    "pxl-fore": {
+      "w": 2,
+      "h": 2
+    }
   }
 }

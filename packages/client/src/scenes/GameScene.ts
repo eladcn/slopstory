@@ -7,6 +7,7 @@ import {
   MONSTER_KINDS,
   PLAYER_H,
   PLAYER_W,
+  VIEWPORT_W,
   type MoveInput,
   kindOfMonsterId,
 } from '@slopstory/shared';
@@ -15,11 +16,18 @@ import atlasManifest from '../../public/assets/atlas-manifest.json';
 import { audioEngine, loopPoints, type AudioEngine } from '../audio';
 import { mountChannelList, type ChannelList } from '../channels';
 import { frameAt, heroSet, mobSet } from '../heroFrames';
+import { bandDepth, bandMembers, isWebGL, type Band } from '../mapArt';
 import { createHud, type Hud, type MobBar, syncSound, wireRoom, wireSound } from '../hud';
 import { type KickedPose, type KickedSelf } from '../kicked';
 import { kindWord, tagIdentity, tagLook, tagSeat, type TagLook } from '../nametag';
 import { token } from '../tokens';
-import { installDevtools, type DevtoolTexture } from '../devtools';
+import {
+  installDevtools,
+  type DevtoolBand,
+  type DevtoolMap,
+  type DevtoolTagSeat,
+  type DevtoolTexture,
+} from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
 import { WORLD_ATLAS, type SfxEvent } from './BootScene';
 
@@ -66,6 +74,8 @@ interface AtlasArt {
   frameMs: Record<string, number>;
   heroScale: { w: number; h: number };
   mobScale: { w: number; h: number };
+  /** the four parallax strips, in draw order, each with the factor it scrolls at */
+  bands: Band[];
 }
 
 /** The two events the world stings for: the names are BootScene's load table's own keys, never a file. */
@@ -95,6 +105,10 @@ export class GameScene extends Phaser.Scene {
   private tagLooks!: { local: TagLook; remote: TagLook };
   private heroArt!: AtlasArt;
   private mobLift!: number;
+  /** what `__slop.map()` reports: the Canvas answer, with no bands at all, is a state and never a hole */
+  private mapReport: DevtoolMap = { renderer: 'canvas', bands: 0, members: 0, layers: 0 };
+  /** the GPU layers with the band row each draws, kept so `__slop` can read where the strips really sit */
+  private bandLayers: { band: Band; layer: Phaser.GameObjects.SpriteGPULayer }[] = [];
   /** Last hp seen on the wire per mob: a decrease from here is the only confirmed hit the client gets. */
   private lastMobHp = new Map<string, number>();
   /** The mob the chip is answering for, and when it was last hit; undefined means no chip is up. */
@@ -123,6 +137,7 @@ export class GameScene extends Phaser.Scene {
       frameMs: atlasManifest.frameMs,
       heroScale: atlasManifest.heroScale,
       mobScale: atlasManifest.mobScale,
+      bands: atlasManifest.bands,
     };
     this.mobLift = Number.parseInt(token('--space-1'), 10); // the bar sits one token above the drawn art
     // ladders under platforms, so a platform cap hides the rung that meets it
@@ -135,6 +150,7 @@ export class GameScene extends Phaser.Scene {
       this.add.tileSprite(cx, pl.y + GROUND_CAP_H + bodyH / 2, pl.w, bodyH, 'loam-tile');
     }
     this.cameras.main.setBounds(0, 0, MAIN_WORLD.width, MAIN_WORLD.height);
+    this.addBands();
 
     // built before the join awaits, so Joining and the skeleton render while the room is still opening
     this.hud = createHud(this.game.canvas.parentElement!, {
@@ -181,6 +197,57 @@ export class GameScene extends Phaser.Scene {
       if (firstJoinFailure(error) === 'channels') this.openChannelList();
       else this.hud.setConnection('disconnected');
     }
+  }
+
+  /**
+   * The four parallax bands: one GPU layer each, its members laid out by the pure rule and drawn IN PLACE
+   * off the committed atlas. `SpriteGPULayer` is a WebGL-only object and carries no scroll factor of its
+   * own, so the factor goes on every member; a browser that cannot answer WebGL gets none of them and the
+   * tileSprites already in `create` keep the world playable.
+   */
+  private addBands(): void {
+    if (!isWebGL(this.game.config.renderType)) return; // the field already reports canvas / 0 / 0 / 0
+    let bands = 0;
+    let members = 0;
+    for (const band of this.heroArt.bands) {
+      const laid = bandMembers(band, MAIN_WORLD, VIEWPORT_W);
+      if (laid.length === 0) continue;
+      const layer = this.add.spriteGPULayer(WORLD_ATLAS, laid.length);
+      for (const member of laid) layer.addMember(member);
+      layer.setDepth(bandDepth(band.key));
+      this.bandLayers.push({ band, layer });
+      bands += 1;
+      members += laid.length;
+    }
+    this.mapReport = { renderer: 'webgl', bands, members, layers: this.bandLayers.length };
+  }
+
+  /** Where each strip really draws: the layer's own buffer against the camera the world is seen through. */
+  private bandOffsets(): DevtoolBand[] {
+    const { scrollX, scrollY } = this.cameras.main;
+    // a member property is `number | MemberAnimation`; these bands animate nothing, so anything else is a
+    // bug in this scene and reads as NaN rather than being quietly counted as 0
+    const worn = (value: number | object): number =>
+      typeof value === 'number' ? value : Number.NaN;
+    return this.bandLayers.map(({ band, layer }) => {
+      const offsets: number[] = [];
+      let top = 0;
+      for (let i = 0; i < layer.memberCount; i++) {
+        const member = layer.getMember(i);
+        if (member === null) continue;
+        offsets.push(worn(member.x) - scrollX * member.scrollFactorX);
+        if (i === 0) top = worn(member.y) - scrollY - (worn(member.scaleY) * band.srcH) / 2;
+      }
+      return { key: band.key, scrollFactor: band.scrollFactor, offsets, top };
+    });
+  }
+
+  /** The name tags as the display list draws them — the same read `tags()` makes, with the y they sit at. */
+  private tagSeats(): DevtoolTagSeat[] {
+    const scrollY = this.cameras.main.scrollY;
+    return this.children.list
+      .filter((obj): obj is Phaser.GameObjects.Text => obj instanceof Phaser.GameObjects.Text)
+      .map((tag) => ({ text: String(tag.text), y: tag.y - scrollY }));
   }
 
   /** design/world/channels.html: the list opens over the live map, which is never torn down. */
@@ -360,6 +427,9 @@ export class GameScene extends Phaser.Scene {
             boxX: (prediction.renderMonsterPos(id) ?? mob).x,
           };
         },
+        () => this.mapReport,
+        () => this.bandOffsets(),
+        () => this.tagSeats(),
       );
     }
   }

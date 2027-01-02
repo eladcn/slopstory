@@ -79,6 +79,33 @@ export interface DevtoolSound {
   sfx: string[];
 }
 
+/** A name tag as the display list really draws it: its text and the screen y its baseline sits at. */
+export interface DevtoolTagSeat {
+  text: string;
+  y: number;
+}
+
+/**
+ * The parallax world as the scene built it. The Canvas answer is a reported state — `renderer: 'canvas'`
+ * with the three counts at 0 — never an absent reading, so a test can tell "no bands here" from "nobody asked".
+ */
+export interface DevtoolMap {
+  renderer: 'webgl' | 'canvas';
+  bands: number;
+  members: number;
+  layers: number;
+}
+
+/** One band's strips as the camera sees them: each member's world x minus the scroll its own factor answers for. */
+export interface DevtoolBand {
+  key: string;
+  scrollFactor: number;
+  /** `member.x - camera.scrollX * scrollFactorX`, in the order the members were added */
+  offsets: number[];
+  /** the screen y of the strip's top edge — the line a name tag has to stay above */
+  top: number;
+}
+
 declare global {
   interface Window {
     __slop?: {
@@ -96,6 +123,9 @@ declare global {
       sound: () => DevtoolSound;
       channels: () => ChannelSnapshot | undefined;
       channel: () => number | undefined;
+      map: () => DevtoolMap | undefined;
+      bandOffsets: () => DevtoolBand[];
+      tagSeats: () => DevtoolTagSeat[];
       input: (moveX: number, jump: boolean, down?: boolean, up?: boolean, attack?: boolean) => void;
       stop: () => void;
     };
@@ -111,6 +141,9 @@ export function installDevtools(
   readSound: () => DevtoolSound,
   readChannels: () => ChannelSnapshot | undefined,
   readMobPose?: (id: string) => DevtoolMobPose | undefined,
+  readMap?: () => DevtoolMap | undefined,
+  readBandOffsets?: () => DevtoolBand[],
+  readTagSeats?: () => DevtoolTagSeat[],
 ): void {
   window.__slop = {
     // drawn local position + the server's raw x, so prediction and authority are comparable from the console
@@ -188,6 +221,13 @@ export function installDevtools(
     channels: readChannels,
     // the channel this seat actually stands in, off the same wire entry the dialog reads
     channel: () => (room.state as { channel?: number } | undefined)?.channel,
+    // what the world really built behind the play: 'canvas' with bands: 0 is the honest answer, and no
+    // scene to ask is `undefined` rather than a report that claims one
+    map: readMap ?? (() => undefined),
+    // where each band's strips stand against the camera, read off the layer's own buffer
+    bandOffsets: readBandOffsets ?? (() => []),
+    // the name tags with the y they draw at, so "the grass does not bury a name" is a reading and not a promise
+    tagSeats: readTagSeats ?? (() => []),
     // the optional args stage `down`, `up` and `attack` too — the only way the browser tools press a key
     input: (moveX, jump, down = false, up = false, attack = false) =>
       prediction.setExternalInput(sanitizeInput({ moveX, jump, down, up, attack })),

@@ -44,6 +44,9 @@ import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../../server/test/helpers/server';
 import { launchBrowser, openPage, poll, type SmokePage } from './browser';
 import { type ChannelSnapshot } from '../../src/channels';
+import { bandMembers } from '../../src/mapArt';
+import { type DevtoolBand, type DevtoolMap } from '../../src/devtools';
+import atlasManifest from '../../public/assets/atlas-manifest.json';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
@@ -3728,6 +3731,193 @@ it('the kicked tab says why in one dialog and takes the world back with one clic
     'tab B to read its own kick flag',
   );
 }, 120_000);
+
+// ---------------------------------------------------------------------------
+// design/world/README.md §4 and §5: the world is painted by four parallax bands, three of them behind
+// the play and the grass in front. The pure rule that lays them out is tested in test/mapArt.test.ts;
+// what only the browser can answer is here: that the engine really drew four WebGL layers, that each band
+// slides at its own factor against a camera that tracks the player, that the grass never covers a name tag,
+// and that a browser which cannot answer WebGL gets no bands and still gets a playable world.
+// ---------------------------------------------------------------------------
+
+/** The four bands in draw order, straight off the manifest the client boots from. */
+const BAND_KEYS = ['pxl-far', 'pxl-mid', 'pxl-near', 'pxl-fore'] as const;
+
+/** What the same pure rule the scene runs says the four bands weigh — never a typed total. */
+const BAND_MEMBERS_TOTAL = atlasManifest.bands.reduce(
+  (total, band) => total + bandMembers(band, MAIN_WORLD, VIEWPORT_W).length,
+  0,
+);
+
+const mapReport = (page: Page): Promise<DevtoolMap | undefined> =>
+  page.evaluate(() => window.__slop!.map());
+const bandOffsetsIn = (page: Page): Promise<DevtoolBand[]> =>
+  page.evaluate(() => window.__slop!.bandOffsets());
+const tagSeatsIn = (page: Page): Promise<{ text: string; y: number }[]> =>
+  page.evaluate(() => window.__slop!.tagSeats());
+
+const walkingRight = (): [number, boolean, boolean, boolean] => [1, false, false, false];
+
+/**
+ * Two reads of the bands while the camera tracks the player 1:1 — which it does only while the world's own
+ * edges leave it free to, so both samples sit clear of the clamped run at either end and of the slime's
+ * patrol. Each read samples the state first and the bands just after, so the same lag sits in both ends of
+ * every difference made from them.
+ */
+const SAMPLE_FROM = 1600; // clear of the patrol at 900..1500, so no touch perturbs the seat
+const SAMPLE_TO = 2900; // the camera centre is still inside its unclamped range at this seat
+
+it('the world draws four parallax bands on WebGL, each sliding at its own rate, and the grass never buries a name', async () => {
+  const tab = await open('parallax', BASE_URL(dev.port));
+  await slopReady(tab.page);
+
+  // every assertion below is vacuous on any other renderer, so the renderer is settled before them
+  expect((await mapReport(tab.page))?.renderer, 'the world did not boot on WebGL').toBe('webgl');
+  expect(await mapReport(tab.page), 'the world did not build the four bands').toEqual({
+    renderer: 'webgl',
+    bands: BAND_KEYS.length,
+    members: BAND_MEMBERS_TOTAL,
+    layers: BAND_KEYS.length,
+  });
+
+  const sample = async (what: string, x: number): Promise<{ x: number; bands: DevtoolBand[] }> => {
+    const at = await driveUntil(tab.page, what, (s) => s.serverX >= x, walkingRight, 120_000);
+    return { x: at.serverX, bands: await bandOffsetsIn(tab.page) };
+  };
+  const from = await sample('walked clear of the spawn patrol', SAMPLE_FROM);
+  const to = await sample('walked the camera across the map', SAMPLE_TO);
+  const travel = to.x - from.x;
+  expect(
+    travel,
+    'the two samples sat too close together to measure a slide',
+  ).toBeGreaterThanOrEqual(SAMPLE_TO - SAMPLE_FROM - 200);
+  expect(
+    from.bands.map((band) => band.key),
+    'the layers are not the four bands in draw order',
+  ).toEqual([...BAND_KEYS]);
+
+  // how far each band's first strip slid while the player covered `travel`
+  const slid = new Map<string, number>();
+  for (const band of from.bands) {
+    const later = to.bands.find((candidate) => candidate.key === band.key);
+    expect(later, `${band.key} went missing mid-walk`).toBeDefined();
+    expect(band.offsets.length, `${band.key} reported no member`).toBeGreaterThan(0);
+    expect(later!.offsets.length, `${band.key} lost a strip between the two samples`).toBe(
+      band.offsets.length,
+    );
+    slid.set(band.key, Math.abs(later!.offsets[0]! - band.offsets[0]!));
+  }
+  const [far, mid, near, fore] = BAND_KEYS.map((key) => slid.get(key)!);
+  expect(far!, 'the far ridge slid with the player instead of behind it').toBeLessThan(travel);
+  expect(
+    fore!,
+    'the grass did not slide past the player faster than the player moved',
+  ).toBeGreaterThan(travel);
+  expect(mid!, 'the mid ridge did not slide faster than the far one').toBeGreaterThan(far!);
+  expect(near!, 'the near ridge did not slide faster than the mid one').toBeGreaterThan(mid!);
+  // each band's own factor, read back off the slide: a band that ignored its member scroll factor reads 1.0 here
+  for (const band of from.bands) {
+    const rate = slid.get(band.key)! / travel;
+    expect(
+      Math.abs(rate / band.scrollFactor - 1),
+      `${band.key} slid at ${rate.toFixed(3)} px per player px, not its ${band.scrollFactor}`,
+    ).toBeLessThan(0.15);
+  }
+
+  // the grass is seated on the ground surface, so its top edge stays under every name tag's baseline
+  const grass = (await bandOffsetsIn(tab.page)).find((band) => band.key === 'pxl-fore');
+  expect(grass, 'the grass band reported nothing').toBeDefined();
+  const grassRow = atlasManifest.bands.find((band) => band.key === 'pxl-fore')!;
+  expect(
+    Math.abs(grass!.top - (MAIN_WORLD.platforms[0]!.y - grassRow.cssH)),
+    'the grass is not seated on the ground surface',
+  ).toBeLessThan(0.5);
+  const seats = await poll(
+    () => tagSeatsIn(tab.page),
+    (list) => list.length > 0,
+    'a name tag to be on the display list',
+  );
+  for (const seat of seats) {
+    expect(seat.y, `the grass band covers the name tag "${seat.text}"`).toBeLessThanOrEqual(
+      grass!.top,
+    );
+  }
+
+  // and the walk really covered the map: the camera has read every one of these bands at both ends
+  await hold(tab.page, walkingRight());
+  const edge = await driveUntil(
+    tab.page,
+    'walked to the world edge',
+    (s) => s.serverX >= WORLD_EDGE_X - 1,
+    walkingRight,
+    120_000,
+  );
+  await wait(500); // still holding at the wall: the clamp must not leak into the reads above
+  await release(tab.page);
+  expect(edge.serverX, 'the walk never reached the world edge').toBeGreaterThanOrEqual(
+    WORLD_EDGE_X - 1,
+  );
+}, 300_000);
+
+it('a browser that cannot answer WebGL gets no bands at all, reports bands: 0, and still plays', async () => {
+  // a fourth page, deliberately outside the two tabs: its renderer is forced, and the last case reads every
+  // page's console for errors, so this one must not leak a WebGL failure into a tab that meant WebGL
+  const tab = track(
+    'canvas-world',
+    await openPage(
+      browser,
+      'canvas-world',
+      BASE_URL(dev.port),
+      DESIGNED_PROBE_401,
+      undefined,
+      async (page) => {
+        await page.evaluateOnNewDocument(() => {
+          // Phaser's own feature detection asks for exactly these contexts; refusing them is how a browser
+          // without WebGL really presents, so the engine resolves to Canvas and never learns it was asked
+          const native = HTMLCanvasElement.prototype.getContext;
+          const refused = ['webgl', 'experimental-webgl', 'webgl2', 'xwebgl'];
+          HTMLCanvasElement.prototype.getContext = function (
+            this: HTMLCanvasElement,
+            ...args: unknown[]
+          ) {
+            if (refused.includes(String(args[0]).toLowerCase())) return null;
+            return (native as (...a: unknown[]) => unknown).apply(this, args);
+          } as typeof HTMLCanvasElement.prototype.getContext;
+        });
+      },
+    ),
+  );
+  await enterAsGuest(tab.page);
+  await slopReady(tab.page);
+
+  expect(await mapReport(tab.page), 'the Canvas browser was handed bands').toEqual({
+    renderer: 'canvas',
+    bands: 0,
+    members: 0,
+    layers: 0,
+  });
+  expect(await bandOffsetsIn(tab.page), 'the Canvas browser reported a band position').toEqual([]);
+
+  // still a world: the pill, the committed art worn by a body that answers to the keyboard
+  expect(await pillText(tab.page)).toContain('Connected');
+  const id = (await state(tab.page)).id;
+  const pose = await poll(
+    () => tab.page.evaluate((who: string) => window.__slop!.pose(who), id),
+    (seen) => seen !== undefined,
+    'the Canvas browser to draw the body',
+  );
+  expect(pose!.texture, 'the body is not worn off the committed atlas').toBe('world');
+  const before = (await state(tab.page)).serverX;
+  await hold(tab.page, walkingRight());
+  const walked = await poll(
+    async () => Math.abs((await state(tab.page)).serverX - before),
+    (px) => px >= 120,
+    'the Canvas browser to move the body under input',
+    30_000,
+  );
+  await release(tab.page);
+  expect(walked).toBeGreaterThanOrEqual(120);
+}, 180_000);
 
 it('no page in this file logged a single page or console error', () => {
   for (const { label, errors } of opened) expect(errors, label).toEqual([]);

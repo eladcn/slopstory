@@ -51,6 +51,8 @@ interface Layer {
   key: string;
   srcW: number;
   srcH: number;
+  cssW: number;
+  cssH: number;
   rects: Rect[];
 }
 interface Frame {
@@ -64,6 +66,56 @@ interface FramesJson {
   layers: Layer[];
   frames: Record<string, Frame[]>;
 }
+
+/**
+ * The four parallax strips, in draw order, and the ONLY home a scroll factor has in this repo's source
+ * (design/world/README.md §4's table is the authority the pure test reads them back from). Geometry —
+ * srcW/srcH and the CSS size they draw at — is never typed here: it is joined off `frames.json`'s layers.
+ */
+export const BANDS = [
+  { key: 'pxl-far', scrollFactor: 0.15 },
+  { key: 'pxl-mid', scrollFactor: 0.35 },
+  { key: 'pxl-near', scrollFactor: 0.6 },
+  { key: 'pxl-fore', scrollFactor: 1.3 },
+] as const;
+
+/** One band of the manifest: the design's committed strip geometry and the factor it scrolls at. */
+export interface BandRow {
+  key: string;
+  scrollFactor: number;
+  srcW: number;
+  srcH: number;
+  cssW: number;
+  cssH: number;
+}
+
+/**
+ * Join `BANDS` to `frames.json`'s layers by key, and throw BOTH ways: a strip the design paints with no
+ * factor, or a factor with no committed strip, stops the bake — either one silently left out is a world
+ * that scrolls flat and nobody notices on the screen.
+ */
+export function bandRows(layers: Layer[]): BandRow[] {
+  const rows = BANDS.map((band) => {
+    const layer = layers.find((candidate) => candidate.key === band.key);
+    if (layer === undefined) throw new Error(`${band.key}: no such layer in frames.json`);
+    return {
+      key: band.key,
+      scrollFactor: band.scrollFactor,
+      srcW: layer.srcW,
+      srcH: layer.srcH,
+      cssW: layer.cssW,
+      cssH: layer.cssH,
+    };
+  });
+  const named = new Set<string>(BANDS.map((band) => band.key));
+  for (const layer of layers) {
+    if (!named.has(layer.key)) {
+      throw new Error(`${layer.key}: no such band in generate-assets.ts BANDS table`);
+    }
+  }
+  return rows;
+}
+
 interface Gradient {
   token: string;
   x: number;
@@ -498,6 +550,7 @@ export function bake(outDir: string): void {
     sets[setKey] = list.map((frame) => frame.name);
     for (const frame of list) frameMs[frame.name] = frame.ms;
   }
+  const bands = bandRows(frames.layers);
   const manifest = {
     framesJson: sha256(framesBytes),
     spritesCss: sha256(spritesBytes),
@@ -516,6 +569,12 @@ export function bake(outDir: string): void {
       w: frames.mobCanvas.cssW / frames.mobCanvas.srcW,
       h: frames.mobCanvas.cssH / frames.mobCanvas.srcH,
     },
+    // the parallax contract: the four strips in DRAW order with the factor each scrolls at, and the
+    // ratio each one's source pixels draw at — derived from the sheet, never typed beside it
+    bands,
+    bandScale: Object.fromEntries(
+      bands.map((band) => [band.key, { w: band.cssW / band.srcW, h: band.cssH / band.srcH }]),
+    ),
   };
 
   mkdirSync(outDir, { recursive: true });
