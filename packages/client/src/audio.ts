@@ -16,6 +16,9 @@ export interface SoundManagerLike {
   resume(): void;
 }
 
+/** How many sfx keys the engine remembers, oldest first dropped: enough for a fight, small enough to print. */
+const SFX_MEMORY = 20;
+
 /** Where the loop seam sits: the window `loopPoints` owns, reported back through devtools. */
 export interface LoopPoints {
   startSec: number;
@@ -64,6 +67,8 @@ export interface AudioEngine {
   theme(): string | undefined;
   blocked(): boolean;
   playCount(): number;
+  /** the sfx keys handed to the manager, in play order, oldest dropped past the engine's memory */
+  sfxKeys(): string[];
   loop(): LoopPoints | undefined;
   resume(): void;
 }
@@ -87,6 +92,7 @@ export function createAudio(
   let themeKey: string | undefined;
   let loopWindow: LoopPoints | undefined;
   let plays = 0;
+  const sfxPlayed: string[] = [];
 
   mgr.volume = opts.volume; // one write, one master bus
 
@@ -119,7 +125,9 @@ export function createAudio(
     },
 
     playSfx(key): void {
-      play(key, false);
+      if (!play(key, false)) return; // only a play that reached the manager is remembered: mute, suspend and no bytes all stay silent
+      sfxPlayed.push(key);
+      if (sfxPlayed.length > SFX_MEMORY) sfxPlayed.shift();
     },
 
     setMuted(muted): void {
@@ -142,6 +150,10 @@ export function createAudio(
 
     playCount(): number {
       return plays;
+    },
+
+    sfxKeys(): string[] {
+      return [...sfxPlayed];
     },
 
     loop(): LoopPoints | undefined {

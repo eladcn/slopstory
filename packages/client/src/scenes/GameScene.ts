@@ -21,7 +21,7 @@ import { kindWord, tagIdentity, tagLook, tagSeat, type TagLook } from '../nameta
 import { token } from '../tokens';
 import { installDevtools, type DevtoolTexture } from '../devtools';
 import { createPrediction, type Prediction } from '../prediction';
-import { WORLD_ATLAS } from './BootScene';
+import { WORLD_ATLAS, type SfxEvent } from './BootScene';
 
 interface NetPlayer {
   x: number;
@@ -67,6 +67,10 @@ interface AtlasArt {
   heroScale: { w: number; h: number };
   mobScale: { w: number; h: number };
 }
+
+/** The two events the world stings for: the names are BootScene's load table's own keys, never a file. */
+const HIT: SfxEvent = 'hit';
+const KILL: SfxEvent = 'kill';
 
 /** The first join answers with the list for one refusal only: the room's own cap, said in its own words. */
 export function firstJoinFailure(error: unknown): 'channels' | 'disconnected' {
@@ -336,6 +340,7 @@ export class GameScene extends Phaser.Scene {
             theme: eng?.theme(),
             blocked: eng?.blocked() ?? false,
             loop: eng?.loop(),
+            sfx: eng?.sfxKeys() ?? [],
           };
         },
         () => this.channels?.snapshot(),
@@ -616,6 +621,7 @@ export class GameScene extends Phaser.Scene {
       this.lastMobHp.set(id, mob.hp);
       if (seen === undefined || mob.hp >= seen) return;
       this.hud.spawnFloat('damage', `-${seen - mob.hp}`, seat.x, seat.y, scrollX);
+      this.audio?.playSfx(HIT);
       this.hud.setEngagedMob({ id, name: kind.name, hp: mob.hp, maxHp: kind.hp });
       this.engaged = { id, at: performance.now() };
     });
@@ -631,6 +637,7 @@ export class GameScene extends Phaser.Scene {
           this.mobLift,
         );
         this.hud.spawnFloat('exp', `+${dead.exp} EXP`, seat.x, seat.y, scrollX);
+        this.audio?.playSfx(KILL);
       }
       sprite.destroy();
       this.mobSprites.delete(id);

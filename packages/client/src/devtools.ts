@@ -75,6 +75,8 @@ export interface DevtoolSound {
   theme?: string;
   blocked: boolean;
   loop?: LoopPoints;
+  /** the sfx the engine has really been handed, in play order: the sting call sites are observable, not audible */
+  sfx: string[];
 }
 
 declare global {
