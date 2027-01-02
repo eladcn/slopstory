@@ -106,7 +106,7 @@ const MARKUP = (id: string, mapName: string): string => {
       <div class="cc-preview">
         <div class="cc-well">
           <div class="sprite sprite-hero--idle_0" style="left:calc(50% - var(--sprite-w) / 2);bottom:var(--space-4)"></div>
-          <div class="shadow" style="left:50%;bottom:calc(var(--space-4) - var(--border-1))"></div>
+          <div class="shadow" style="left:50%;bottom:var(--space-4)"></div>
           <span class="nametag nametag--local" style="left:50%;bottom:calc(var(--space-4) + var(--sprite-h) + var(--nametag-gap))"></span>
         </div>
         <p class="field__hint cc-caption">${CAPTION}</p>
