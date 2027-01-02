@@ -42,6 +42,8 @@ import { loopPoints } from '../../src/audio';
 import { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { BASE_URL, startTestServer, type TestServer } from '../../../server/test/helpers/server';
+import { characterSummary, saveCharacter } from '../../../server/src/saves';
+import { statements } from '../../../server/src/auth/store';
 import { launchBrowser, openPage, poll, type SmokePage } from './browser';
 import { type ChannelSnapshot } from '../../src/channels';
 
@@ -3545,6 +3547,376 @@ it('a landed hit and a kill each sting once for the tab that did them, and stay 
     'a sting with no bytes was still handed to the sound manager',
   ).toEqual([]);
 }, 300_000);
+
+// ---------------------------------------------------------------------------
+// The third sting: the level number going up. One `levelup` in the tab whose own level moved — in the same
+// breath as the gold banner, from the same watch window — and nothing in the tab that only watched, nothing
+// for EXP that never crossed a threshold, and nothing at the cap or across a room swap. Every sting
+// assertion COUNTS the exact key, so a sting asked for on every frame is hundreds and fails.
+// ---------------------------------------------------------------------------
+
+/**
+ * One kill of the shared Bramblet, proven by its disappearance rather than a swing count: an earlier leg
+ * under load can leave it wounded, where one press is the honest number of blows and still pays the EXP.
+ */
+function felled(steps: string[], id: string, what: string): void {
+  const last = steps[steps.length - 1];
+  expect(last, `${id} was never felled ${what} (${JSON.stringify(steps)})`).toMatch(/->gone$/);
+}
+
+/** The mob is the same single Bramblet every kill in this file falls, so a phase waits the respawn clock. */
+async function mobBack(page: Page, id: string): Promise<void> {
+  await poll(
+    () => mobIn(page, id),
+    (m) => m !== undefined,
+    `${id} to walk its patrol again`,
+    RESPAWN_WAIT_MS,
+  );
+}
+
+it('the tab that levelled stings once with its banner, the tab that watched and the tab that levelled on EXP alone sting nothing', async () => {
+  const base = BASE_URL(dev.port);
+  const a = await open('lvl-A', base); // the fighter: the only tab asserted as hearing anything
+  const b = await open('lvl-B', base); // the witness: it watches the same three kills and is levelled nothing
+  await slopReady(a.page);
+  await slopReady(b.page);
+  await a.page.bringToFront();
+
+  await poll(
+    () => monstersIn(a.page),
+    (mobs) => mobs.length > 0,
+    'the mob to reach the fighter tab',
+    90_000,
+  );
+  const mobId = (await monstersIn(a.page))[0]!.id;
+  const fighter: Attacker = {
+    page: a.page,
+    witness: b.page,
+    id: mobId,
+    facing: 1,
+    lastX: 0,
+    lastPressAt: 0,
+    presses: 0,
+    traces: [],
+    wireMs: [],
+    diedAt: 0,
+    deathBody: { x: 0, y: 0 },
+  };
+
+  // what one kill of this kind owes the seat, walked off KIND.exp against EXP_BASE — no typed level here
+  const unpaid = (await poll(
+    () => a.page.evaluate(() => window.__slop!.self()),
+    (seat) => seat !== undefined,
+    'the fighter tab to read its own seat',
+  ))!;
+  const owed = applyExp(
+    { level: unpaid.level, exp: unpaid.exp, maxHp: unpaid.maxHp, hp: unpaid.hp },
+    KIND.exp,
+  );
+  expect(
+    owed.level,
+    `one ${KIND.name} kill was meant to cross the first threshold (expToNext(${unpaid.level})=${expToNext(unpaid.level)}, ${KIND.name} exp=${KIND.exp})`,
+  ).toBe(unpaid.level + 1);
+
+  // 1. the level-up: one sting for the tab whose level moved, its banner in the SAME watch window, and
+  // nothing at all next door — a per-frame fire lands hundreds of counts in this same window
+  const beforeFirst = (await soundIn(a.page)).sfx;
+  const first = await watchFurniture(
+    [
+      { label: 'A', page: a.page },
+      { label: 'B', page: b.page },
+    ],
+    async () => {
+      const steps = await fellIt(fighter);
+      // the scene raises what the killing patch brought on the frame after the patch
+      await wait(1600);
+      return steps;
+    },
+  );
+  felled(first.out, mobId, 'for the level-up');
+  const heardFirst = (await soundIn(a.page)).sfx;
+  expect(
+    countSting(heardFirst.slice(beforeFirst.length), 'levelup'),
+    `one level-up rang anything other than exactly one sting (${JSON.stringify(heardFirst)})`,
+  ).toBe(1);
+  const banners = first.announcements.filter((x) => x.label === 'A');
+  expect(
+    banners.length,
+    `the tab that levelled never raised the gold banner (${JSON.stringify(first.announcements)})`,
+  ).toBeGreaterThan(0);
+  for (const banner of banners) {
+    expect(banner.title, `the banner is the level the shared numbers owe (${banner.title})`).toBe(
+      `Level ${owed.level}`,
+    );
+    expect(banner.body).toBe(`Max HP ${unpaid.maxHp} → ${owed.maxHp} · HP refilled`);
+  }
+  const watched = (await soundIn(b.page)).sfx;
+  expect(
+    countSting(watched, 'levelup'),
+    `the tab that only watched stung the level-up (${JSON.stringify(watched)})`,
+  ).toBe(0);
+  expect(
+    first.announcements.filter((x) => x.label === 'B'),
+    `the tab that watched the kill announced a level it never earned (${JSON.stringify(first.announcements)})`,
+  ).toHaveLength(0);
+
+  // 2. EXP earned without a threshold is silence: arithmetic first, so this leg cannot silently become a
+  // level-up and then be read as a missing sting
+  await mobBack(a.page, mobId);
+  fighter.presses = 0; // the driver's own budget is per kill, as the existing sting case resets it
+  const mid = (await poll(
+    () => a.page.evaluate(() => window.__slop!.self()),
+    (seat) => seat !== undefined && seat.level === owed.level,
+    `the fighter seat to read level ${owed.level} off the wire (one ${KIND.name} kill is exp ${KIND.exp} against expToNext(${unpaid.level})=${expToNext(unpaid.level)})`,
+  ))!;
+  expect(
+    expToNext(mid.level),
+    `the second kill was meant to stop short of a threshold: expToNext(${mid.level})=${expToNext(mid.level)} against ${mid.exp} carried plus ${KIND.exp} from one ${KIND.name}`,
+  ).toBeGreaterThan(mid.exp + KIND.exp);
+  expect(
+    applyExp({ level: mid.level, exp: mid.exp, maxHp: mid.maxHp, hp: mid.hp }, KIND.exp).level,
+    'applyExp says the second kill crosses a threshold the arithmetic above says it does not',
+  ).toBe(mid.level);
+  const beforeSecond = (await soundIn(a.page)).sfx;
+  const second = await fellIt(fighter);
+  felled(second, mobId, 'for the silent kill');
+  await wait(1600);
+  const heardSecond = (await soundIn(a.page)).sfx;
+  expect(
+    countSting(heardSecond.slice(beforeSecond.length), 'levelup'),
+    `EXP with no threshold crossed still rang a sting (${JSON.stringify(heardSecond)})`,
+  ).toBe(0);
+  expect(
+    countSting(heardSecond, 'levelup'),
+    `the one level-up was worth anything other than one sting by now (${JSON.stringify(heardSecond)})`,
+  ).toBe(1);
+
+  // 3. the second threshold: a second level-up buys its own single occurrence, so a latch that fires once
+  // a session is caught here rather than passing as correct
+  await mobBack(a.page, mobId);
+  fighter.presses = 0;
+  // the seat as the silent kill left it: still mid.level, and carrying exactly that kill's EXP — the number
+  // the next threshold is measured against, read rather than assumed
+  const carried = (await poll(
+    () => a.page.evaluate(() => window.__slop!.self()),
+    (seat) => seat !== undefined && seat.level === mid.level && seat.exp === mid.exp + KIND.exp,
+    `the fighter seat to carry ${mid.exp} + ${KIND.exp} EXP at level ${mid.level}`,
+  ))!;
+  const owedAgain = applyExp(
+    { level: carried.level, exp: carried.exp, maxHp: carried.maxHp, hp: carried.hp },
+    KIND.exp,
+  );
+  expect(
+    owedAgain.level,
+    `the third kill was meant to cross the next threshold (expToNext(${carried.level})=${expToNext(carried.level)}, carried ${carried.exp} plus ${KIND.exp})`,
+  ).toBe(carried.level + 1);
+  const beforeThird = (await soundIn(a.page)).sfx;
+  const third = await watchFurniture(
+    [
+      { label: 'A', page: a.page },
+      { label: 'B', page: b.page },
+    ],
+    async () => {
+      const steps = await fellIt(fighter);
+      await wait(1600);
+      return steps;
+    },
+  );
+  felled(third.out, mobId, 'for the second level-up');
+  const heardThird = (await soundIn(a.page)).sfx;
+  expect(
+    countSting(heardThird.slice(beforeThird.length), 'levelup'),
+    `the second level-up did not buy its own single sting (${JSON.stringify(heardThird)})`,
+  ).toBe(1);
+  expect(
+    countSting(heardThird, 'levelup'),
+    `two level-ups rang anything other than two stings (${JSON.stringify(heardThird)})`,
+  ).toBe(2);
+  const secondBanner = third.announcements.filter((x) => x.label === 'A');
+  expect(
+    secondBanner.length,
+    `the second level-up never raised its banner (${JSON.stringify(third.announcements)})`,
+  ).toBeGreaterThan(0);
+  for (const banner of secondBanner) {
+    expect(banner.title).toBe(`Level ${owedAgain.level}`);
+    expect(banner.body).toBe(`Max HP ${carried.maxHp} → ${owedAgain.maxHp} · HP refilled`);
+  }
+  const watchedToo = (await soundIn(b.page)).sfx;
+  expect(
+    countSting(watchedToo, 'levelup'),
+    `the witness stung a level it was never paid (${JSON.stringify(watchedToo)})`,
+  ).toBe(0);
+  // the counts above only mean something inside the engine's own window
+  expect(
+    heardThird.length,
+    `the fighter tab's sting list outgrew the engine's cap of twenty (${JSON.stringify(heardThird)})`,
+  ).toBeLessThanOrEqual(20);
+}, 300_000);
+
+it('a driven level-up on a seat seeded near the cap stings once while muted costs only the feel, and the cap itself stings nothing', async () => {
+  const base = BASE_URL(dev.port);
+  // criterion 4's cap half cannot be driven (a level needs EXP_BASE * level EXP, so no number of kills
+  // reaches it in a test): the seat is seeded beside the cap with the server's own two modules, the way
+  // packages/server/test/saves.test.ts seeds one — no raw SQL and no second schema in the client's tests.
+  process.env.DB_PATH = path.join(repoRoot, '.data/slop.db'); // the dev child's own file, set before this worker's first getStore()
+  const handle = `p127${Date.now().toString(36)}`; // the tables are unique for the life of the file
+  const token = await sessionToken(base, handle); // registers, logs in, creates the character
+  const account = statements().accountByHandle.get(handle);
+  expect(
+    account,
+    `the account behind ${handle} never reached the database the dev child has open`,
+  ).toBeDefined();
+  saveCharacter(account!.id, {
+    level: MAX_LEVEL - 1,
+    hp: maxHpForLevel(MAX_LEVEL - 1),
+    maxHp: maxHpForLevel(MAX_LEVEL - 1),
+    exp: expToNext(MAX_LEVEL - 1) - KIND.exp,
+    map: MAIN_WORLD.name,
+    channel: HOME,
+    x: MAIN_WORLD.spawn.x,
+    y: MAIN_WORLD.spawn.y, // already 640 - PLAYER_H: loadCharacter refuses a row it cannot place on the map
+  });
+  const seeded = characterSummary(account!.id);
+  expect(seeded, 'the seeded row never answered the read back').toBeDefined();
+  expect([seeded!.level, seeded!.exp, seeded!.maxHp, seeded!.channel, seeded!.map]).toEqual([
+    MAX_LEVEL - 1,
+    expToNext(MAX_LEVEL - 1) - KIND.exp,
+    maxHpForLevel(MAX_LEVEL - 1),
+    HOME,
+    MAIN_WORLD.name,
+  ]);
+
+  const cap = await openSignedIn('lvl-cap', base, handle, token); // the attacker, one kill from the cap
+  const witness = await open('lvl-cap-w', base); // the witness fellIt reads its sightings off
+  await slopReady(cap.page);
+  await slopReady(witness.page);
+  await cap.page.bringToFront();
+
+  await poll(
+    () => monstersIn(cap.page),
+    (mobs) => mobs.length > 0,
+    'the mob to reach the cap tab',
+    90_000,
+  );
+  const mobId = (await monstersIn(cap.page))[0]!.id;
+  const fighter: Attacker = {
+    page: cap.page,
+    witness: witness.page,
+    id: mobId,
+    facing: 1,
+    lastX: 0,
+    lastPressAt: 0,
+    presses: 0,
+    traces: [],
+    wireMs: [],
+    diedAt: 0,
+    deathBody: { x: 0, y: 0 },
+  };
+  const capBanner = {
+    title: `Level ${MAX_LEVEL}`,
+    body: `Max HP ${maxHpForLevel(MAX_LEVEL - 1)} → ${maxHpForLevel(MAX_LEVEL)} · HP refilled`,
+  };
+
+  // 1. the mute the player chose costs the feel and never the information: the last level-up of this seat's
+  // life arrives in full while the sound manager is handed nothing at all
+  await press(cap.page, 'KeyM');
+  const muted = await poll(
+    () => soundIn(cap.page),
+    (s) => s.muted,
+    'the cap tab to mute itself',
+  );
+  const playsBefore = muted.playCount;
+  const stingsBefore = muted.sfx;
+  const mutedLevel = await watchFurniture([{ label: 'cap', page: cap.page }], async () => {
+    const steps = await fellIt(fighter);
+    await wait(1600); // the frame after the patch is what raises the banner and would have asked for the sting
+    return steps;
+  });
+  felled(mutedLevel.out, mobId, 'on the muted cap tab');
+  const banners = mutedLevel.announcements.filter((x) => x.label === 'cap');
+  expect(
+    banners.length,
+    `muting cost the level-up its information, not only its feel (${JSON.stringify(mutedLevel.announcements)})`,
+  ).toBeGreaterThan(0);
+  for (const banner of banners)
+    expect(
+      banner,
+      `the muted tab raised the wrong gold banner (${JSON.stringify(mutedLevel.announcements)})`,
+    ).toEqual({ label: 'cap', ...capBanner });
+  const heardMuted = (await soundIn(cap.page)).sfx;
+  expect(
+    countSting(heardMuted, 'levelup'),
+    `a muted tab rang the level-up (${JSON.stringify(heardMuted)})`,
+  ).toBe(0);
+  expect(heardMuted, 'the mute moved what had already been handed').toEqual(stingsBefore);
+  expect((await soundIn(cap.page)).playCount, 'a muted level-up reached the sound manager').toBe(
+    playsBefore,
+  );
+  expect(
+    mutedLevel.floats.find(
+      (f) => f.label === 'cap' && f.cls === 'float float--exp' && f.text === `+${KIND.exp} EXP`,
+    ),
+    `the muted kill never floated the EXP it paid (${JSON.stringify(mutedLevel.floats)})`,
+  ).toBeDefined();
+
+  // 2. the cap: the seat is at MAX_LEVEL, the room pays nothing for a kill there, and so the sting that
+  // would have announced a level has no level to announce — silence, and the silent EXP float proves why
+  await press(cap.page, 'KeyM');
+  await poll(
+    () => soundIn(cap.page),
+    (s) => !s.muted,
+    'the cap tab to take its sound back',
+  );
+  await mobBack(cap.page, mobId);
+  fighter.presses = 0; // the driver's own budget is per kill, as the existing sting case resets it
+  const beforeCap = (await soundIn(cap.page)).sfx;
+  const atCap = await watchFurniture([{ label: 'cap', page: cap.page }], async () => {
+    const steps = await fellIt(fighter);
+    await wait(1600);
+    return steps;
+  });
+  felled(atCap.out, mobId, 'at the cap');
+  const heardCap = (await soundIn(cap.page)).sfx;
+  expect(
+    countSting(heardCap.slice(beforeCap.length), 'levelup'),
+    `a kill at the cap rang a level-up (${JSON.stringify(heardCap)})`,
+  ).toBe(0);
+  expect(
+    countSting(heardCap, 'levelup'),
+    `anything at all stung a level at the cap (${JSON.stringify(heardCap)})`,
+  ).toBe(0);
+  // the only banner allowed on screen is the one leg 1 raised; the respawn clock has long since taken it down
+  for (const banner of atCap.announcements)
+    expect(
+      banner,
+      `the cap raised a banner it never earned (${JSON.stringify(atCap.announcements)})`,
+    ).toMatchObject(capBanner);
+  expect(
+    atCap.floats.filter((f) => f.cls === 'float float--exp'),
+    `the room paid EXP at the cap, so the sting was silent for some other reason (${JSON.stringify(atCap.floats)})`,
+  ).toHaveLength(0);
+
+  // 3. the seat's level already reads MAX_LEVEL and a room swap clears the tracker: no phantom sting
+  const beforeSwitch = (await soundIn(cap.page)).sfx;
+  await press(cap.page, CHANNEL_KEY);
+  await listIsLive(cap.page);
+  await press(cap.page, 'ArrowDown');
+  await poll(
+    () => channelsOf(cap.page),
+    (s) => s?.button.label === `Join channel ${AWAY}` && s.button.disabled === false,
+    'Ch 2 chosen with a live Join',
+  );
+  await press(cap.page, 'Enter');
+  await poll(
+    () => wireChannel(cap.page),
+    (c) => c === AWAY,
+    'the cap tab on the wire in channel 2',
+  );
+  await wait(1500); // the new room's own frames: first sight of its mob, and a seat at the cap that pays nothing
+  expect((await soundIn(cap.page)).sfx, 'the room swap rang a phantom sting at the cap').toEqual(
+    beforeSwitch,
+  );
+}, 240_000);
 it('a fresh account walks the gate, names its character and enters the world through it', async () => {
   const base = BASE_URL(dev.port);
   // a handle and a character name no other case (or earlier run of this one) has ever claimed:

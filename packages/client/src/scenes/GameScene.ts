@@ -68,9 +68,10 @@ interface AtlasArt {
   mobScale: { w: number; h: number };
 }
 
-/** The two events the world stings for: the names are BootScene's load table's own keys, never a file. */
+/** The events the world stings for: the names are BootScene's load table's own keys, never a file. */
 const HIT: SfxEvent = 'hit';
 const KILL: SfxEvent = 'kill';
+const LEVELUP: SfxEvent = 'levelup';
 
 /** The first join answers with the list for one refusal only: the room's own cap, said in its own words. */
 export function firstJoinFailure(error: unknown): 'channels' | 'disconnected' {
@@ -586,8 +587,10 @@ export class GameScene extends Phaser.Scene {
     // a paid seat is its own exp going up — or its level going up, which is what wraps the bar back down
     const paid =
       self !== undefined && was !== undefined && (self.exp > was.exp || self.level > was.level);
-    if (self !== undefined && was !== undefined && self.level > was.level)
+    if (self !== undefined && was !== undefined && self.level > was.level) {
       this.hud.announceLevelUp({ level: self.level, fromMaxHp: was.maxHp, toMaxHp: self.maxHp });
+      this.audio?.playSfx(LEVELUP);
+    }
     if (self) this.lastSelf = { level: self.level, exp: self.exp, maxHp: self.maxHp };
 
     const bars: MobBar[] = [];

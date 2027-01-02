@@ -336,10 +336,27 @@ describe("the engine's sting memory", () => {
 // credit that names where they came from, and off who is allowed to name them.
 // ---------------------------------------------------------------------------
 
-/** One committed sting: the file, the bytes the item recorded for it, and their digest. */
+/** One committed sting: the file, the bytes the item recorded for it, their digest, and how long a cue of
+ * that event's own is allowed to run over what it announces. */
 const STINGS = [
-  { file: 'hit.wav', size: 282_668, sha1: 'd3705d7235ed120df303f963e68b1e611990c8ea' },
-  { file: 'kill.wav', size: 450_604, sha1: '7247e3b31001de65531361ddbd9ac74c149a8878' },
+  {
+    file: 'hit.wav',
+    size: 282_668,
+    sha1: 'd3705d7235ed120df303f963e68b1e611990c8ea',
+    spanCapSec: 2,
+  },
+  {
+    file: 'kill.wav',
+    size: 450_604,
+    sha1: '7247e3b31001de65531361ddbd9ac74c149a8878',
+    spanCapSec: 2,
+  },
+  {
+    file: 'levelup.wav',
+    size: 606_252,
+    sha1: 'e605b24e8df85624a49e52dffbbc7ac355edb4aa',
+    spanCapSec: 2.5,
+  },
 ] as const;
 
 interface Wav {
@@ -458,7 +475,10 @@ describe('the committed stings', () => {
         wav.spanTailMean,
         `${sting.file} ends as loud as it began, so it is a tone bed and not a sting`,
       ).toBeLessThan(wav.spanHeadMean);
-      expect(wav.spanSec, `${sting.file} is too long to sit over a hit`).toBeLessThan(2);
+      expect(
+        wav.spanSec,
+        `${sting.file} runs longer than the ${sting.spanCapSec}s its own event is owed`,
+      ).toBeLessThan(sting.spanCapSec);
     });
 
     it(`credits ${sting.file} to the person who released it, from the page they released it from`, () => {
