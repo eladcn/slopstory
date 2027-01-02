@@ -35,9 +35,10 @@ It joins `HP` and `EXP` in `design/combat/`'s status strip at the same bottom-ri
 - Nothing else on the strip changes, so the diff the Engineer writes is one row of markup and one
   existing class pair (`.status__label`, `.status__value`).
 
-`.status__value` is this design's one new class. It is `--text-sm` `--text-primary` — deliberately
-the *same* type pair as the engaged-mob chip's number, because both are figures the player decides
-on, and neither is the `--text-2xs` a decorative label gets.
+`.status__value` is this design's one new class and it lives in the system sheet (see *System
+changes*). It is `--text-sm` `--text-primary` — deliberately the *same* type pair as the engaged-mob
+chip's number, because both are figures the player decides on, and neither is the `--text-2xs` a
+decorative label gets.
 
 **2. The pile — one tile, three variants by amount, and it never shows its amount.**
 
@@ -106,6 +107,19 @@ and 2 line for line.
 | **dusk** | `loot-state-dusk.png` | `data-skin="dusk"`, the heap on the evening world |
 | **high contrast** | `loot-state-high-contrast.png` | `data-skin="high-contrast"`, hint hidden with <kbd>H</kbd>; the purse row unchanged |
 | **expired** | `loot-state-expired.png` | `LOOT_TTL_MS` took it unrewarded: the pile is gone and **nothing else changed** |
+
+The ten states, in the order above:
+
+![loot-state-drop at 1280](loot-state-drop.png)
+![loot-state-picked-up at 1280](loot-state-picked-up.png)
+![loot-state-empty at 1280](loot-state-empty.png)
+![loot-state-loading at 1280](loot-state-loading.png)
+![loot-state-full at 1280](loot-state-full.png)
+![loot-state-variants at 1280](loot-state-variants.png)
+![loot-state-not-yours at 1280](loot-state-not-yours.png)
+![loot-state-dusk at 1280](loot-state-dusk.png)
+![loot-state-high-contrast at 1280](loot-state-high-contrast.png)
+![loot-state-expired at 1280](loot-state-expired.png)
 
 The pile itself is in `pile.json` (bitmaps, the authoritative source) and `pile.css` (the same
 bitmaps as one gradient layer per horizontal run of one colour, so the two cannot drift and the mock
@@ -241,12 +255,25 @@ the team brief's rule for a gameplay task are both satisfied by using what the s
   (HP/EXP only), `.shadow`, `.float.float--kill`, `.announce` + `__title` + `__body`, `.skeleton`,
   `.pill`, `.roster*`, `.nametag--local/-remote`, `.kbd`, `.mob`, `.mob__bar`, `.stage`, `.ground`,
   `.platform`, `.ladder`. Every anchor is `design/combat/combat.html`'s, unchanged.
-- **New class in the mock's own `<style>`, listed here as the system's candidate:**
-  `.status__value { font-size: var(--text-sm); color: var(--text-primary); letter-spacing:
-  var(--tracking-label); }`. It is one class on one row and this is its first consumer, so — per the
-  `.roster*` and `.stats` precedent — it moves into the system sheet when a **second** consumer
-  appears (the shop window will be that consumer). Until then it is mock-local and this section is
-  where it is recorded.
+- **Promoted into the system sheet with this design:** the whole `.status*` family —
+  `.status`, `.status__head`, `.status__level`, `.status__row`, `.status__label`,
+  `.status__label--low`, `.status .meter`, plus this design's `.status__value`. Three
+  consumers draw the strip now — `design/combat/` and `design/loot/` as mocks and
+  `packages/client/src/hud.ts` in the product — which is the exact case that moved
+  `.roster*` (from `design/hud/`) and `.stats` (from `design/account/`) into
+  `tokens.css`: a client module cannot import a per-mock `<style>` block, so today
+  `hud.ts` **hand-copies those seven rules** (its `SHEET`, lines beside the ones quoted
+  in `design/combat/README.md`). The promoted forms are the token-math ones the client
+  already uses (`min-width: calc(var(--tile) * 9)`, `calc(var(--space-12) + var(--space-2))`),
+  which are the same widths the `design/combat/` mock wrote as `288px` and `56px`.
+  `design/combat/combat.html` keeps its byte-equivalent copies untouched as frozen
+  reference. Proof the promotion changes no pixels: `state-drop` and the other eight
+  states render **identically** with the mock's local copies deleted (a same-file
+  double render establishes an 8108-px blink noise floor from the loading state's
+  skeleton, and the promotion's diff is the same set — 0 px outside it).
+  `design/loot/loot.html` deliberately carries **no** local `.status*` rule, so the
+  sheet is the only source for the strip in this design; `design/system/components.html`
+  §15 draws the purse row from the sheet alone.
 
 ### The pile is a file — what the Engineer has to add
 
